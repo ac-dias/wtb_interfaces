@@ -13,7 +13,8 @@
 #      converter (aims2wtb, siesta2wtb, ..., wtb-interfaces for the menu, wtb-python for the Python of the
 #      environment), so they run from any folder, with or without activating the environment;
 #   4. makes pyscf2wtb and gpaw2wtb importable in the environment (pyscf2wtb.export(mf, ...) in your scripts);
-#   5. if Environment Modules (or Lmod) is installed, writes a modulefile: `module load wtb_interfaces`.
+#   5. if Environment Modules (or Lmod) is installed, writes a modulefile next to the other modules (with sudo
+#      if that folder is not writable): `module load wtb_interfaces`.
 #
 # Running it again on an existing environment only updates the interface files, the commands and the module
 # (use --recreate to rebuild the environment).
@@ -56,8 +57,8 @@ Components (all interfaces need numpy/scipy; the defaults install everything exc
 Commands
       --link-dir DIR       also link the commands into DIR (e.g. ~/.local/bin, if it is in your PATH)
 Environment Modules
-      --module-dir DIR     folder where the modulefile is written [the first writable folder of MODULEPATH,
-                           else <env>/share/modulefiles]
+      --module-dir DIR     folder where the modulefile is written [the folder of MODULEPATH with the other
+                           modules; sudo is used if it is not writable]
       --module-name NAME   name of the module [$MODULE_NAME]
       --no-module          do not write a modulefile
 Other
@@ -233,23 +234,23 @@ have_modules() {
     [ -n "${MODULESHOME:-}" ] || [ -n "${LMOD_CMD:-}" ] || command -v modulecmd >/dev/null 2>&1 || \
         declare -F module >/dev/null 2>&1 || [ -d /usr/share/modules ] || [ -d /etc/environment-modules ]
 }
+pick_module_dir() {    # the folder of MODULEPATH that holds the other modules (the most modulefiles)
+    local best="" n bestn=-1 d
+    IFS=: read -r -a mpaths <<< "${MODULEPATH:-}"
+    for d in "${mpaths[@]}"; do
+        case "$d" in *'$'*|""|*/versions) continue ;; esac
+        [ -d "$d" ] || continue
+        n=$(find "$d" -mindepth 1 -maxdepth 1 ! -name '.*' 2>/dev/null | wc -l)
+        if [ "$n" -gt "$bestn" ]; then best="$d"; bestn="$n"; fi
+    done
+    echo "$best"
+}
 MODFILE=""
+MODULE_FALLBACK=0
 if [ "$MODULE" = auto ] && have_modules; then
-    if [ -z "$MODULE_DIR" ]; then
-        IFS=: read -r -a mpaths <<< "${MODULEPATH:-}"
-        for d in "${mpaths[@]}"; do
-            case "$d" in *'$'*|"") continue ;; esac
-            if [ -d "$d" ] && [ -w "$d" ]; then MODULE_DIR="$d"; break; fi
-        done
-    fi
-    MODULE_FALLBACK=0
-    if [ -z "$MODULE_DIR" ]; then MODULE_DIR="$PREFIX/share/modulefiles"; MODULE_FALLBACK=1; fi
-    MODFILE="$MODULE_DIR/$MODULE_NAME"
-    say "Environment Modules found: writing the modulefile $MODFILE"
-    if [ "$DRY_RUN" -eq 0 ]; then
-        mkdir -p "$MODULE_DIR"
-        {
-            cat <<EOF
+    [ -n "$MODULE_DIR" ] || MODULE_DIR="$(pick_module_dir)"
+    TMPMOD="$(mktemp)"
+    cat > "$TMPMOD" <<EOF
 #%Module1.0
 ## wtb_interfaces $VERSION (WanTiBEXOS Tools), written by install.sh
 
@@ -262,14 +263,31 @@ proc ModulesHelp { } {
 
 module-whatis "WanTiBEXOS Tools $VERSION: interfaces from electronic-structure codes to WanTiBEXOS"
 
+# only the commands enter the PATH (not the Python or the MPI of the environment)
 set root "$SHARE"
 prepend-path PATH "\$root/bin"
 setenv WTB_INTERFACES_HOME "\$root"
 EOF
-        } > "$MODFILE"
+    # next to the other modules: directly if the folder is writable, else with sudo (it asks for the password
+    # when needed); without either, inside the environment (then: module use)
+    if [ -n "$MODULE_DIR" ] && { [ -w "$MODULE_DIR" ] || { [ ! -e "$MODULE_DIR" ] && [ -w "$(dirname "$MODULE_DIR")" ]; }; }; then
+        MODFILE="$MODULE_DIR/$MODULE_NAME"
+        say "Environment Modules found: writing the modulefile $MODFILE"
+        run mkdir -p "$MODULE_DIR"
+        run install -m 644 "$TMPMOD" "$MODFILE"
+    elif [ -n "$MODULE_DIR" ] && command -v sudo >/dev/null 2>&1 && { sudo -n true 2>/dev/null || [ -t 0 ]; }; then
+        MODFILE="$MODULE_DIR/$MODULE_NAME"
+        say "Environment Modules found: writing the modulefile $MODFILE (with sudo)"
+        run sudo mkdir -p "$MODULE_DIR"
+        run sudo install -m 644 "$TMPMOD" "$MODFILE"
     else
-        echo "+ write $MODFILE"
+        MODULE_DIR="$PREFIX/share/modulefiles"; MODULE_FALLBACK=1
+        MODFILE="$MODULE_DIR/$MODULE_NAME"
+        say "Environment Modules found, but its folder is not writable and sudo is not available: writing $MODFILE"
+        run mkdir -p "$MODULE_DIR"
+        run install -m 644 "$TMPMOD" "$MODFILE"
     fi
+    rm -f "$TMPMOD"
 elif [ "$MODULE" = auto ]; then
     say "Environment Modules not found: no modulefile written"
 fi
@@ -311,7 +329,7 @@ Use them from any folder in one of these ways:
 EOF
 [ -n "$LINK_DIR" ] && echo "  (they are also linked in $LINK_DIR)"
 if [ -n "$MODFILE" ]; then
-    if [ "${MODULE_FALLBACK:-0}" -eq 1 ]; then
+    if [ "$MODULE_FALLBACK" -eq 1 ]; then
         cat <<EOF
   module use $MODULE_DIR && module load $MODULE_NAME
      (no writable folder in MODULEPATH: to make it available to everybody, copy $MODFILE

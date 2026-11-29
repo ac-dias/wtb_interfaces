@@ -224,7 +224,8 @@ It needs conda (Miniforge, Miniconda or Anaconda; mamba is used if found) and:
    environment), usable from any folder, with or without activating the environment;
 4. makes `pyscf2wtb` and `gpaw2wtb` importable in the environment (for `pyscf2wtb.export(mf, ...)`);
 5. if Environment Modules (or Lmod) is installed, writes a modulefile, so that `module load wtb_interfaces`
-   puts the commands in the PATH (in the first writable folder of `MODULEPATH`, or `--module-dir`).
+   puts the commands in the PATH. The modulefile goes next to the other modules (the folder of `MODULEPATH` that
+   holds them, or `--module-dir`), with `sudo` if that folder is not writable.
 
 Then use any of
 

@@ -178,9 +178,10 @@ It
         from any folder with or without activating the environment;
   \item makes \code{pyscf2wtb} and \code{gpaw2wtb} importable in that Python (a \file{.pth} file), for scripts that call
         \code{pyscf2wtb.export(mf, ...)} or \code{gpaw2wtb.export(calc, ...)}: run them with \code{wtb-python};
-  \item if Environment Modules (or Lmod) is installed, writes a modulefile \code{wtb\_interfaces} in the first writable
-        folder of \code{MODULEPATH} (or \code{-{}-module-dir}; else in \file{<env>/share/modulefiles}, to be used with
-        \code{module use}). The module puts only the commands in the \code{PATH} (not the Python or the MPI of the
+  \item if Environment Modules (or Lmod) is installed, writes a modulefile \code{wtb\_interfaces} next to the
+        other modules: in the folder of \code{MODULEPATH} that holds the most modulefiles (or \code{-{}-module-dir}),
+        with \code{sudo} if that folder is not writable (it asks for the password when needed). Without write access
+        or sudo it goes to \file{<env>/share/modulefiles}, to be used with \code{module use}. The module puts only the commands in the \code{PATH} (not the Python or the MPI of the
         environment, so it does not conflict with other modules).
 \end{enumerate}
 The commands are then available in any of three ways:
@@ -207,7 +208,7 @@ option & what it does\\
 \code{-{}-no-gpaw} & skip GPAW (\file{gpaw2wtb.py} will not work)\\
 \code{-{}-with-paoflow[=SRC]} & also install PAOFLOW and mpi4py (OpenMPI of conda-forge), from PyPI or from the source folder \code{SRC}\\
 \code{-{}-link-dir DIR} & also link the commands into \code{DIR} (e.g.\ \file{\textasciitilde/.local/bin})\\
-\code{-{}-module-dir DIR} & folder of the modulefile [first writable folder of \code{MODULEPATH}]\\
+\code{-{}-module-dir DIR} & folder of the modulefile [the folder of \code{MODULEPATH} with the other modules; sudo if not writable]\\
 \code{-{}-module-name NAME} & name of the module [\code{wtb\_interfaces}]\\
 \code{-{}-no-module} & do not write a modulefile\\
 \code{-{}-dry-run} & print the commands without running them\\
