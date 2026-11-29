@@ -170,7 +170,7 @@ It
 \begin{enumerate}
   \item creates a conda environment (conda-forge) with every dependency of the converters: numpy, scipy, sisl,
         tabulate, phonopy, matplotlib, PySCF and GPAW with ASE; PAOFLOW and mpi4py on request;
-  \item downloads the GPAW PAW setups (with the dzp bases) into the environment;
+  \item checks that GPAW finds its PAW setups (the GPAW of conda-forge ships them, with the dzp bases);
   \item copies the converters, the menu, the patches and this manual into \file{<env>/share/wtb\_interfaces} and writes
         one command per converter, named after the script without \file{.py} (\code{aims2wtb}, \code{crystal2wtb-soc},
         \code{siesta2wtb}, \dots, \code{wtb\_tbfile}), plus \code{wtb-interfaces} (the menu) and \code{wtb-python} (the
@@ -181,7 +181,7 @@ It
   \item if Environment Modules (or Lmod) is installed, writes a modulefile \code{wtb\_interfaces} in the first writable
         folder of \code{MODULEPATH} (or \code{-{}-module-dir}; else in \file{<env>/share/modulefiles}, to be used with
         \code{module use}). The module puts only the commands in the \code{PATH} (not the Python or the MPI of the
-        environment, so it does not conflict with other modules) and sets \code{GPAW\_SETUP\_PATH}.
+        environment, so it does not conflict with other modules).
 \end{enumerate}
 The commands are then available in any of three ways:
 \begin{shell}
@@ -205,7 +205,6 @@ option & what it does\\
 \code{-{}-recreate} & remove and recreate an existing environment\\
 \code{-{}-no-pyscf} & skip PySCF (\file{pyscf2wtb.py} and \file{crystal2wtb-soc.py} will not work)\\
 \code{-{}-no-gpaw} & skip GPAW (\file{gpaw2wtb.py} will not work)\\
-\code{-{}-no-gpaw-data} & do not download the GPAW setups (set \code{GPAW\_SETUP\_PATH} yourself)\\
 \code{-{}-with-paoflow[=SRC]} & also install PAOFLOW and mpi4py (OpenMPI of conda-forge), from PyPI or from the source folder \code{SRC}\\
 \code{-{}-link-dir DIR} & also link the commands into \code{DIR} (e.g.\ \file{\textasciitilde/.local/bin})\\
 \code{-{}-module-dir DIR} & folder of the modulefile [first writable folder of \code{MODULEPATH}]\\

@@ -8,7 +8,7 @@
 # What it does:
 #   1. creates a conda environment (conda-forge) with every dependency of the converters: numpy, scipy,
 #      sisl, tabulate, phonopy, matplotlib, PySCF, GPAW (+ ASE); PAOFLOW (with mpi4py) on request;
-#   2. downloads the GPAW PAW setups (with the dzp bases) into the environment;
+#   2. checks that GPAW finds its PAW setups (conda-forge's GPAW ships them, with the dzp bases);
 #   3. copies the converters and the menu into <env>/share/wtb_interfaces and writes one command per
 #      converter (aims2wtb, siesta2wtb, ..., wtb-interfaces for the menu, wtb-python for the Python of the
 #      environment), so they run from any folder, with or without activating the environment;
@@ -29,7 +29,6 @@ CONDA=""
 PYTHON_VERSION="3.12"
 WITH_PYSCF=1
 WITH_GPAW=1
-WITH_GPAW_DATA=1
 WITH_PAOFLOW=0
 PAOFLOW_SRC=""
 LINK_DIR=""
@@ -52,7 +51,6 @@ Environment
 Components (all interfaces need numpy/scipy; the defaults install everything except PAOFLOW)
       --no-pyscf           skip PySCF (pyscf2wtb.py and crystal2wtb-soc.py will not work)
       --no-gpaw            skip GPAW (gpaw2wtb.py will not work)
-      --no-gpaw-data       do not download the GPAW PAW setups (set GPAW_SETUP_PATH yourself)
       --with-paoflow[=SRC] also install PAOFLOW and mpi4py (OpenMPI from conda-forge), for paoflow2wtb.py:
                            from PyPI, or from the PAOFLOW source folder SRC
 Commands
@@ -83,8 +81,7 @@ while [ $# -gt 0 ]; do
         --python) PYTHON_VERSION="$2"; shift 2 ;;
         --recreate) RECREATE=1; shift ;;
         --no-pyscf) WITH_PYSCF=0; shift ;;
-        --no-gpaw) WITH_GPAW=0; WITH_GPAW_DATA=0; shift ;;
-        --no-gpaw-data) WITH_GPAW_DATA=0; shift ;;
+        --no-gpaw) WITH_GPAW=0; shift ;;
         --with-paoflow) WITH_PAOFLOW=1; shift ;;
         --with-paoflow=*) WITH_PAOFLOW=1; PAOFLOW_SRC="${1#*=}"; shift ;;
         --link-dir) LINK_DIR="$2"; shift 2 ;;
@@ -159,20 +156,14 @@ fi
 PY="$PREFIX/bin/python"
 
 # ------------------------------------------------------------------ 2. GPAW setups
-SETUPS="$PREFIX/share/gpaw-setups"
-if [ "$WITH_GPAW_DATA" -eq 1 ]; then
-    if [ -d "$SETUPS" ] && ls "$SETUPS"/gpaw-setups-* >/dev/null 2>&1; then
-        say "GPAW setups already in $SETUPS"
+# conda-forge's GPAW ships the PAW setups and the dzp bases (package gpaw_data): nothing to download
+if [ "$WITH_GPAW" -eq 1 ] && [ "$DRY_RUN" -eq 0 ]; then
+    if "$PY" -c "from gpaw import setup_paths; import sys, pathlib; sys.exit(0 if any(pathlib.Path(p).is_dir() and any(pathlib.Path(p).glob('*.PBE*')) for p in setup_paths) else 1)" 2>/dev/null; then
+        say "GPAW finds its PAW setups"
     else
-        say "downloading the GPAW PAW setups to $SETUPS"
-        run mkdir -p "$SETUPS"
-        run "$PREFIX/bin/gpaw" install-data --no-register "$SETUPS" || \
-            echo "install.sh: warning: the GPAW setups could not be downloaded; run later: $PREFIX/bin/gpaw install-data --no-register $SETUPS" >&2
+        echo "install.sh: warning: GPAW finds no PAW setups; install them with: $PREFIX/bin/gpaw install-data --gpaw DIR" >&2
     fi
 fi
-setup_path() {    # the setups folder that gpaw install-data created (gpaw-setups-<version>)
-    ls -d "$SETUPS"/gpaw-setups-* 2>/dev/null | sort | tail -1
-}
 
 # ------------------------------------------------------------------ 3. the interface and its commands
 SHARE="$PREFIX/share/wtb_interfaces"
@@ -186,18 +177,12 @@ run cp "$HERE/wtb_interfaces.py" "$SHARE/"
 [ -d "$HERE/patches" ] && run rm -rf "$SHARE/patches" && run cp -r "$HERE/patches" "$SHARE/patches"
 run find "$SHARE/source" -name "__pycache__" -prune -exec rm -rf {} +
 
-GPAW_ENV=""
-if [ "$WITH_GPAW" -eq 1 ]; then
-    GPAW_ENV='[ -n "${GPAW_SETUP_PATH:-}" ] || { for d in "'"$SETUPS"'"/gpaw-setups-*; do [ -d "$d" ] && export GPAW_SETUP_PATH="$d"; done; }'
-fi
-
 write_wrapper() {    # write_wrapper NAME TARGET.py
     local f="$SHARE/bin/$1"
     if [ "$DRY_RUN" -eq 1 ]; then echo "+ write $f -> $2"; return; fi
     cat > "$f" <<EOF
 #!/bin/sh
 # wtb_interfaces $VERSION: $1 (installed by install.sh)
-$GPAW_ENV
 exec "$PY" "$2" "\$@"
 EOF
     chmod +x "$f"
@@ -216,7 +201,6 @@ if [ "$DRY_RUN" -eq 0 ]; then              # wtb-python: the Python of the envir
     cat > "$SHARE/bin/wtb-python" <<EOF
 #!/bin/sh
 # wtb_interfaces $VERSION: the Python of the environment, with pyscf2wtb/gpaw2wtb importable
-$GPAW_ENV
 exec "$PY" "\$@"
 EOF
     chmod +x "$SHARE/bin/wtb-python"
@@ -238,12 +222,8 @@ if [ "$DRY_RUN" -eq 0 ]; then
     mkdir -p "$PREFIX/etc/conda/activate.d" "$PREFIX/etc/conda/deactivate.d"
     {
         echo "export WTB_INTERFACES_HOME=\"$SHARE\""
-        [ -n "$GPAW_ENV" ] && echo 'if [ -z "${GPAW_SETUP_PATH:-}" ]; then for d in "'"$SETUPS"'"/gpaw-setups-*; do [ -d "$d" ] && export GPAW_SETUP_PATH="$d" WTB_SET_GPAW_SETUP_PATH=1; done; fi'
     } > "$PREFIX/etc/conda/activate.d/wtb_interfaces.sh"
-    cat > "$PREFIX/etc/conda/deactivate.d/wtb_interfaces.sh" <<'EOF'
-unset WTB_INTERFACES_HOME
-if [ -n "${WTB_SET_GPAW_SETUP_PATH:-}" ]; then unset GPAW_SETUP_PATH WTB_SET_GPAW_SETUP_PATH; fi
-EOF
+    echo "unset WTB_INTERFACES_HOME" > "$PREFIX/etc/conda/deactivate.d/wtb_interfaces.sh"
 else
     echo "+ write wtb_interfaces.pth and the conda activate.d/deactivate.d scripts"
 fi
@@ -266,7 +246,6 @@ if [ "$MODULE" = auto ] && have_modules; then
     if [ -z "$MODULE_DIR" ]; then MODULE_DIR="$PREFIX/share/modulefiles"; MODULE_FALLBACK=1; fi
     MODFILE="$MODULE_DIR/$MODULE_NAME"
     say "Environment Modules found: writing the modulefile $MODFILE"
-    SP="$(setup_path)"; [ -n "$SP" ] || SP="$SETUPS"
     if [ "$DRY_RUN" -eq 0 ]; then
         mkdir -p "$MODULE_DIR"
         {
@@ -287,10 +266,6 @@ set root "$SHARE"
 prepend-path PATH "\$root/bin"
 setenv WTB_INTERFACES_HOME "\$root"
 EOF
-            # only the commands enter the PATH (not the Python/MPI of the environment): no conflict with other modules
-            if [ "$WITH_GPAW" -eq 1 ]; then
-                echo "setenv GPAW_SETUP_PATH \"$SP\""
-            fi
         } > "$MODFILE"
     else
         echo "+ write $MODFILE"

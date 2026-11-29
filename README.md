@@ -218,7 +218,7 @@ It needs conda (Miniforge, Miniconda or Anaconda; mamba is used if found) and:
 1. creates a conda environment (`wtb_interfaces`, from conda-forge) with every dependency: numpy, scipy, sisl,
    tabulate, phonopy, matplotlib, PySCF and GPAW (`--no-pyscf`, `--no-gpaw` to skip them; `--with-paoflow[=SRC]`
    adds PAOFLOW with mpi4py);
-2. downloads the GPAW PAW setups into the environment;
+2. checks that GPAW finds its PAW setups (conda-forge's GPAW ships them);
 3. installs the converters and the menu in `<env>/share/wtb_interfaces` with one command per converter
    (`aims2wtb`, `siesta2wtb`, ..., `wtb-interfaces` for the menu, `wtb-python` for the Python of the
    environment), usable from any folder, with or without activating the environment;
