@@ -1,0 +1,51 @@
+# MoS2 PBE + SOC (fully relativistic VPS of DFT_DATA19), HS.fileout on for openmx2wtb.py
+System.CurrrentDirectory  ./
+System.Name               mos2_soc
+DATA.PATH                 /path/to/openmx/DFT_DATA19     # edit: the DFT_DATA19 folder of your OpenMX
+level.of.stdout           1
+level.of.fileout          0
+HS.fileout                on
+scf.XcType                GGA-PBE
+scf.SpinPolarization      nc
+scf.SpinOrbit.Coupling    on
+scf.ElectronicTemperature 300.0
+scf.energycutoff          200.0
+scf.maxIter               200
+scf.EigenvalueSolver      band
+scf.Kgrid                 9 9 1
+scf.Mixing.Type           rmm-diis
+scf.Init.Mixing.Weight    0.10
+scf.Min.Mixing.Weight     0.001
+scf.Max.Mixing.Weight     0.30
+scf.Mixing.History        7
+scf.Mixing.StartPulay     5
+scf.criterion             1.0e-8
+MD.Type                   nomd
+
+Species.Number  2
+<Definition.of.Atomic.Species
+ Mo Mo7.0-s2p1d1 Mo_PBE19
+ S  S7.0-s2p1    S_PBE19
+Definition.of.Atomic.Species>
+
+Atoms.Number  3
+Atoms.SpeciesAndCoordinates.Unit  Ang
+<Atoms.SpeciesAndCoordinates
+ 1 Mo 0.00000000 0.00000000 10.00000000  7.0 7.0
+ 2 S  1.58000000 0.91221386 11.58600000  3.0 3.0
+ 3 S  1.58000000 0.91221386 8.41400000  3.0 3.0
+Atoms.SpeciesAndCoordinates>
+Atoms.UnitVectors.Unit  Ang
+<Atoms.UnitVectors
+ 3.16000000 0.00000000 0.00000000
+ -1.58000000 2.73664159 0.00000000
+ 0.00000000 0.00000000 20.00000000
+Atoms.UnitVectors>
+
+Band.dispersion on
+Band.Nkpath 3
+<Band.kpath
+ 30 0.0 0.0 0.0  0.5 0.0 0.0  G M
+ 18 0.5 0.0 0.0  0.333333333333 0.333333333333 0.0  M K
+ 35 0.333333333333 0.333333333333 0.0  0.0 0.0 0.0  K G
+Band.kpath>

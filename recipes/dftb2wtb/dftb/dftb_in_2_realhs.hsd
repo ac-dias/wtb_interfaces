@@ -1,0 +1,17 @@
+Geometry = GenFormat {
+  <<< "geo.gen"
+}
+Hamiltonian = DFTB {
+  SCC = Yes
+  SCCTolerance = 1e-8
+  MaxAngularMomentum = { Mo = "d"; S = "d" }
+  SlaterKosterFiles = Type2FileNames {
+    Prefix = "./"
+    Separator = "-"
+    Suffix = ".skf"
+  }
+  ReadInitialCharges = Yes
+  KPointsAndWeights = SupercellFolding { 12 0 0  0 12 0  0 0 1  0.0 0.0 0.0 }
+}
+Options { WriteRealHS = Yes }
+ParserOptions { ParserVersion = 12 }

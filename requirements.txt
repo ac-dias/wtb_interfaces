@@ -1,0 +1,23 @@
+# WanTiBEXOS Tools (wtb_interfaces): Python >= 3.8
+#   pip install -r requirements.txt
+# Minimum versions are the ones tested (conda env, Python 3.11).
+
+# all interfaces
+numpy>=1.20
+
+# siesta2wtb.py (reads the fdf/HSX and the *.ion.xml basis)
+sisl>=0.14
+
+# aims2wtb.py
+tabulate>=0.9
+
+# phonopy2wtb.py
+phonopy>=2.20
+
+# paoflow2wtb.py (optional): PAOFLOW and MPI. mpi4py needs an MPI library and
+# its compiler wrappers (module load openmpi or ifort-2023) to build; uncomment
+# if you use this interface.
+# PAOFLOW
+# mpi4py
+
+# crystal2wtb.py, dftb2wtb.py, wannier2wtb.py, yaehmop2wtb.py: numpy only

@@ -1,0 +1,5 @@
+# blocks for the Hamiltonian = DFTB { ... } section of dftb_in.hsd (set UnpairedElectrons)
+  SpinOrbit = {
+    Mo = { 0.000000 0.081634 0.004263 }
+    S = { 0.000000 0.004260 0.000405 }
+  }

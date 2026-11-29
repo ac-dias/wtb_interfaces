@@ -1,0 +1,11 @@
+#!/bin/bash
+#PBS -N abacus-mos2-soc
+#PBS -l select=1:ncpus=16:mpiprocs=16
+#PBS -l walltime=02:00:00
+#PBS -j oe
+# Example job script (PBS): adapt the resources, the scheduler directives and the way the programs
+# below are made available on your machine (environment modules, PATH, ...).
+cd "$PBS_O_WORKDIR"
+# make available here: ABACUS (abacus)
+export OMP_NUM_THREADS=1
+mpirun -np 16 abacus > abacus.log

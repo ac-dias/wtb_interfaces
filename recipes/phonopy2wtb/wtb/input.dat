@@ -1,0 +1,19 @@
+NTHREADS= 4
+SYSDIM= "2D"
+DFT= "V"
+
+OUTPUT= "./out/"
+CALC_DATA= "./out/"
+PARAMS_FILE= "tb_phonon.dat"
+KPATH_FILE= "kpoints_phonon.dat"
+
+NOCPF= 3
+
+BANDS= T
+SPIN_TXT= F
+DOS= F
+BSE= F
+SPEC= F
+DTDIAG= F
+BERRY_BZ= F
+OPT_BZ= F

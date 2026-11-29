@@ -1,0 +1,653 @@
+#!/usr/bin/env python3
+"""
+wannier2wtb.py: a Wannier90 model as WanTiBEXOS input (DFT= "W").
+
+    python3 wannier2wtb.py seedname [--efermi E]
+                           [--formfactor --mesh NGX NGY NGZ [--ff-ecut 100]
+                            [--ff-radius 5.0] [--yes]]
+
+Reads seedname.wout (the lattice vectors, the final centres and spreads) and
+seedname_hr.dat, and writes seedname-<TYPE>.dat: the header of the WanTiBEXOS
+tight-binding file (TYPE, scissor 0, the Fermi level --efermi, a1-a3 in A)
+followed by the hr.dat, and basis_set-<TYPE>: the projection of each function
+(centre, species, l m in the convention of every interface, orbital name),
+from seedname.nnkp and the atoms of seedname.wout; species X for the centres
+on no atom ('random'). TYPE is SOC for a spinor model (spinors = true:
+spinor_projections in seedname.nnkp, or spinors in seedname.win; the spin of
+each function in Wannier90's order, up and down alternating per projection)
+and NP otherwise (--type to force it). The Wannier90 position matrix
+seedname_r.dat (write_rmn = .true.) is BSE_CENTER_FILE as it is. No SP models;
+the hr.dat must not need use_ws_distance (WanTiBEXOS does not apply
+seedname_wsvec.dat).
+
+--formfactor also writes seedname_ff.bin, the form factors
+<m,0|exp(iQ.r)|n,R> of the Wannier functions (see compute below), for
+the direct term of the BSE on the k mesh --mesh and the exchange term up to
+--ff-ecut eV. They are integrated over the Wannier functions Wannier90 plots
+on a real-space grid: seedname_00001.xsf, ... from wannier_plot = .true.,
+wannier_plot_format = xcrysden, wannier_plot_mode = crystal and a
+wannier_plot_supercell that holds every function, on the UNK files of
+pw2wannier90 with write_unk = .true. and reduce_unk = .false. (the grid of
+the density, on which the sums are exact). Wannier90 divides each function
+by its phase where it is largest and writes the real part, so the functions
+are normalised on the grid and their phases are recovered from
+seedname_r.dat: the position matrix of the plotted functions against
+Wannier90's own, pair by pair along the largest elements. Real Wannier
+functions only (no spin-orbit; the Im/Re ratio Wannier90 prints is small).
+The radius of function m is --ff-radius times the square root of its spread;
+the radii set the lattice vectors of the file, whose size is printed (and
+above 1 GB confirmed) before the plots are read; --yes skips the question.
+"""
+import argparse
+import os
+import re
+import sys
+
+import numpy as np
+
+
+###############################################################################
+# --formfactor: form factors of the Wannier functions (from wtb_formfactor.py,
+# the part for functions known on a plotted window, with tails)
+#
+#   F_mn(R; Q) = <m,0| exp(iQ.r) |n,R> = int w_m(r)^* exp(iQ.r) w_n(r - R) d^3r,
+#
+# r measured from the origin of the lattice (the frame of the centres), so that
+# the Bloch states of the model have the exact pair densities
+# <c k|exp(iQ.r)|c' k'> = sum_mn c_m(k)^* c'_n(k') sum_R exp(ik'.R) F_mn(R; Q),
+# Q = k - k' + G (F_mn(R; 0) is the overlap, delta_mn delta_R0). Two sets of Q:
+#   * direct term: every mesh vector q = (i/N1, j/N2, l/N3) of the BSE mesh
+#     (--mesh) as its shortest images q - G, as bse_q_images of WanTiBEXOS
+#     chooses them (ties within 1e-4);
+#   * exchange term (local fields): the G != 0 with hbar^2 G^2/2m <= --ff-ecut.
+# The integrals are sums over the real-space grid of the plots, where exp(iQ.r)
+# separates in crystal coordinates (three successive one-dimensional sums per
+# pair), over the box around both spheres, so that the tail of each function
+# is kept where the other is large. R is kept when some pair of functions is
+# closer than the sum of their radii; the file size is known from that before
+# anything is computed.
+#
+# File seedname_ff.bin, little-endian stream (Fortran access='stream'):
+#   character(8) 'WTBFF001'; integer(4) norb, nR, nQ, ndir, nexc, mesh(3);
+#   real(8) ecut (eV); real(8) lat(3,3) (lat(:,i) = a_i, A); real(8)
+#   tau(3,norb) centres (A); integer(4) R(3,nR) (units of a_i); real(8)
+#   Qc(3,nQ) (units of b_i: the ndir direct ones, then the nexc exchange ones);
+#   complex(4) F(norb,norb,nR,nQ), F(m,n,iR,iQ) = <m,0|exp(iQ.r)|n,R>
+
+FF_MAGIC = b"WTBFF001"
+FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
+HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
+TOL_IMG = 1.0e-4                  # bse_q_images
+
+
+def recip(lat):
+    """rows b_i with a_i.b_j = 2 pi delta_ij"""
+    return 2.0 * np.pi * np.linalg.inv(np.asarray(lat, dtype=float)).T
+
+
+def direct_q(lat, mesh):
+    """crystal coordinates of the shortest images q - G of every vector q of
+    the mesh, all images of equal length (the choice of bse_q_images)"""
+    B = recip(lat)
+    mesh = np.asarray(mesh, dtype=int)
+    cand = np.array([(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)], float)
+    out = []
+    for idx in np.ndindex(*mesh):
+        d = np.array(idx, float) / mesh
+        g = np.rint(d) + cand
+        qc = d[None, :] - g
+        ql = np.linalg.norm(qc @ B, axis=1)
+        out.extend(qc[ql <= ql.min() * (1.0 + TOL_IMG) + 1.0e-6])
+    return np.array(out)
+
+
+def exchange_g(lat, ecut):
+    """crystal coordinates (integers) of the G != 0 with hbar^2 G^2/2m <= ecut,
+    by length"""
+    if ecut <= 0:
+        return np.zeros((0, 3))
+    B = recip(lat)
+    gmax = np.sqrt(ecut / HB2M2)
+    n = [int(np.ceil(gmax / np.linalg.norm(b))) + 1 for b in B]
+    h = np.array(np.meshgrid(*[np.arange(-m, m + 1) for m in n], indexing="ij")).reshape(3, -1).T
+    g2 = np.sum((h @ B) ** 2, axis=1)
+    keep = (g2 > 1e-12) & (HB2M2 * g2 <= ecut * (1 + 1e-12))
+    h, g2 = h[keep], g2[keep]
+    return h[np.lexsort((h[:, 2], h[:, 1], h[:, 0], np.round(g2, 9)))].astype(float)
+
+
+def lattice_vectors(lat, tau, radius, periodic=(True, True, True)):
+    """R (units of a_i) for which some pair of functions m (cell 0), n (cell R)
+    is closer than radius_m + radius_n, by length"""
+    lat = np.asarray(lat, float)
+    tau = np.asarray(tau, float)
+    radius = np.asarray(radius, float)
+    reach = 2.0 * radius.max() + (np.linalg.norm(np.ptp(tau, axis=0)) if len(tau) > 1 else 0.0)
+    # a box of lattice vectors large enough for that reach
+    recl = np.linalg.norm(recip(lat), axis=1) / (2.0 * np.pi)       # 1/(plane spacing)
+    nmax = [int(np.ceil(reach * recl[i])) + 1 if periodic[i] else 0 for i in range(3)]
+    R = np.array(np.meshgrid(*[np.arange(-m, m + 1) for m in nmax], indexing="ij")).reshape(3, -1).T
+    # per species-free test: the shortest distance for each R
+    d = (R @ lat)[:, None, None, :] + tau[None, None, :, :] - tau[None, :, None, :]
+    ok = (np.linalg.norm(d, axis=-1) < radius[None, :, None] + radius[None, None, :]).any(axis=(1, 2))
+    R = R[ok]
+    return R[np.lexsort((R[:, 2], R[:, 1], R[:, 0], np.abs(R).sum(axis=1)))]
+
+
+def ff_file_size(norb, nR, nQ):
+    header = 8 + 8 * 4 + 8 + 9 * 8 + 3 * 8 * norb + 3 * 4 * nR + 3 * 8 * nQ
+    return header + 8 * norb * norb * nR * nQ
+
+
+def confirm_size(path, norb, nR, nQ, yes, ndir=None, nexc=None, hint=""):
+    """print the size the form-factor file will have; above FF_LIMIT ask (or stop)"""
+    size = ff_file_size(norb, nR, nQ)
+    parts = "" if ndir is None else " ({} direct, {} exchange)".format(ndir, nexc)
+    print("form factors: {} will take {:.3f} GB: {} orbitals, {} lattice vectors, {} Q vectors{}".format(
+        path, size / 1e9, norb, nR, nQ, parts), flush=True)
+    if size <= FF_LIMIT or yes:
+        return True
+    msg = "{} would take {:.2f} GB, more than 1 GB".format(path, size / 1e9)
+    if sys.stdin is not None and sys.stdin.isatty():
+        ans = input(msg + ". Write it? [y/N] ")
+        if ans.strip().lower() in ("y", "yes"):
+            return True
+        raise SystemExit("stopped before computing the form factors")
+    raise SystemExit(msg + "; run again with --yes to write it anyway (or reduce --mesh or --ff-ecut"
+                     + hint + ")")
+
+
+class FFWriter:
+    """the form-factor file: header, then F on a memory map filled pair by pair"""
+
+    def __init__(self, path, lat, tau, R, Qc, ndir, mesh, ecut):
+        norb, nR, nQ = len(tau), len(R), len(Qc)
+        self.shape = (nQ, nR, norb, norb)            # C order: m fastest = F(m,n,iR,iQ)
+        with open(path, "wb") as f:
+            f.write(FF_MAGIC)
+            np.array([norb, nR, nQ, ndir, nQ - ndir, *mesh], dtype="<i4").tofile(f)
+            np.array([ecut], dtype="<f8").tofile(f)
+            np.asarray(lat, dtype="<f8").tofile(f)
+            np.asarray(tau, dtype="<f8").tofile(f)
+            np.asarray(R, dtype="<i4").tofile(f)
+            np.asarray(Qc, dtype="<f8").tofile(f)
+            self.offset = f.tell()
+            f.truncate(self.offset + 8 * int(np.prod(self.shape)))
+        self.F = np.memmap(path, dtype="<c8", mode="r+", offset=self.offset, shape=self.shape)
+
+    def close(self):
+        self.F.flush()
+        del self.F
+
+
+def read_ff(path):
+    """the arrays of a form-factor file; F as a read-only memory map (nQ, nR, n, m)"""
+    with open(path, "rb") as f:
+        if f.read(8) != FF_MAGIC:
+            raise ValueError("{} is not a WanTiBEXOS form-factor file".format(path))
+        norb, nR, nQ, ndir, nexc, m1, m2, m3 = np.fromfile(f, dtype="<i4", count=8)
+        ecut = float(np.fromfile(f, dtype="<f8", count=1)[0])
+        lat = np.fromfile(f, dtype="<f8", count=9).reshape(3, 3)
+        tau = np.fromfile(f, dtype="<f8", count=3 * norb).reshape(norb, 3)
+        R = np.fromfile(f, dtype="<i4", count=3 * nR).reshape(nR, 3)
+        Qc = np.fromfile(f, dtype="<f8", count=3 * nQ).reshape(nQ, 3)
+        off = f.tell()
+    F = np.memmap(path, dtype="<c8", mode="r", offset=off, shape=(nQ, nR, norb, norb))
+    return {"lat": lat, "tau": tau, "R": R, "Qc": Qc, "ndir": int(ndir), "nexc": int(nexc),
+            "mesh": (int(m1), int(m2), int(m3)), "ecut": ecut, "F": F}
+
+
+class Grid:
+    """real-space grid of M_i points along each lattice vector a_i"""
+
+    def __init__(self, lat, M):
+        self.lat = np.asarray(lat, float)
+        self.M = np.asarray(M, dtype=int)
+        self.dV = abs(np.linalg.det(self.lat)) / float(np.prod(self.M))
+
+    def box(self, centre, radius, maxwidth=None):
+        """the index box (lo, shape) of grid points of the sphere around centre;
+        maxwidth: at most that many points along a_i (one period of a
+        function that is periodic along a_i), centred on the centre"""
+        B = recip(self.lat) / (2.0 * np.pi)                   # frac = r @ B.T
+        fc = np.asarray(centre, float) @ B.T
+        half = radius * np.linalg.norm(B, axis=1)             # half-width in fractions of a_i
+        lo = np.floor((fc - half) * self.M).astype(int)
+        hi = np.ceil((fc + half) * self.M).astype(int) + 1
+        if maxwidth is not None:
+            for i in range(3):
+                if maxwidth[i] and hi[i] - lo[i] > maxwidth[i]:
+                    lo[i] = int(np.round(fc[i] * self.M[i])) - int(maxwidth[i]) // 2
+                    hi[i] = lo[i] + int(maxwidth[i])
+        return lo, hi - lo
+
+    def points(self, lo, shape):
+        """Cartesian points of the box, shape (L1, L2, L3, 3)"""
+        f = [(lo[i] + np.arange(shape[i])) / self.M[i] for i in range(3)]
+        F = np.stack(np.meshgrid(*f, indexing="ij"), axis=-1)
+        return F @ self.lat
+
+
+class Transform:
+    """sum_x rho(x) exp(2 pi i Qc.x) dV on the grid, for one set of Q, by one-
+    dimensional sums in x3, x2 and x1 (x = n/M, crystal coordinates)"""
+
+    def __init__(self, grid, Qc):
+        self.g = grid
+        self.Qc = np.asarray(Qc, float)
+        self.u3, self.i3 = np.unique(np.round(self.Qc[:, 2], 12), return_inverse=True)
+        self.u2, self.i2 = np.unique(np.round(self.Qc[:, 1], 12), return_inverse=True)
+
+    def __call__(self, rho, lo):
+        """rho (P, L1, L2, L3) on the box at grid index lo -> (P, nQ)"""
+        if len(self.Qc) == 0:
+            return np.zeros((rho.shape[0], 0), complex)
+        M = self.g.M
+        L = rho.shape[1:]
+        x = [(lo[i] + np.arange(L[i])) / M[i] for i in range(3)]
+        E3 = np.exp(2j * np.pi * np.outer(x[2], self.u3))
+        T = np.tensordot(rho, E3, axes=([3], [0]))                       # (P, L1, L2, n3)
+        E2 = np.exp(2j * np.pi * np.outer(x[1], self.u2))
+        V = np.einsum("pabc,bd->padc", T, E2, optimize=True)             # (P, L1, n2, n3)
+        E1 = np.exp(2j * np.pi * np.outer(x[0], self.Qc[:, 0]))          # (L1, nQ)
+        return np.einsum("paq,aq->pq", V[:, :, self.i2, self.i3], E1, optimize=True) * self.g.dV
+
+
+class Group:
+    """Wannier functions with one centre and one radius: values (n, L1, L2, L3)
+    at grid index lo, known only there (a plot), except along the axes flagged
+    in periodic, where the window is one period of the functions. They have
+    tails beyond the radius: a pair is integrated over the box around both
+    spheres (see compute)."""
+
+    def __init__(self, index, centre, radius, lo, values, periodic):
+        self.index = list(index)
+        self.centre = np.asarray(centre, float)
+        self.radius = float(radius)
+        self.lo = np.asarray(lo, dtype=int)
+        self.values = values
+        self.periodic = [bool(p) for p in periodic]
+        self.period = np.array([values.shape[1 + i] if periodic[i] else 0 for i in range(3)])
+
+    def on(self, lo, shape):
+        """the values on the box (lo, shape): periodic, or zero outside the window"""
+        L = self.values.shape[1:]
+        ix, ok = [], []
+        for i in range(3):
+            j = lo[i] - self.lo[i] + np.arange(shape[i])
+            if self.periodic[i]:
+                j %= L[i]
+            ok.append((j >= 0) & (j < L[i]))
+            ix.append(np.clip(j, 0, L[i] - 1))
+        out = self.values[:, ix[0][:, None, None], ix[1][None, :, None], ix[2][None, None, :]]
+        return out * (ok[0][:, None, None] & ok[1][None, :, None] & ok[2][None, None, :])
+
+
+def _pair_region(grid, A, B, cb):
+    """the box around both spheres (A at its centre, B at cb), at most one
+    period D along each axis (centred between them)"""
+    loA, shA = grid.box(A.centre, A.radius)
+    loB, shB = grid.box(cb, B.radius)
+    lo = np.minimum(loA, loB)
+    hi = np.maximum(loA + shA, loB + shB)
+    for i in range(3):
+        D = [p[i] for p in (A.period, B.period) if p[i] > 0]
+        D = min(D) if D else 0
+        if D and hi[i] - lo[i] > D:
+            mid = (lo[i] + hi[i]) // 2
+            lo[i], hi[i] = mid - D // 2, mid - D // 2 + D
+    return lo, hi - lo
+
+
+def compute(writer, grid, groups, R, Qsets):
+    """F for every pair of groups (m in A at cell 0, n in B at cell R) into the
+    writer's map, over the box around both spheres; Qsets: [(Qc block, first
+    column)] covering the file's Q list"""
+    lat = grid.lat
+    trans = [(Transform(grid, q), c0) for q, c0 in Qsets]
+    Rc = np.asarray(R) @ lat
+    npair = 0
+    for iR, (Ri, rc) in enumerate(zip(R, Rc)):
+        shift = np.asarray(Ri) * grid.M
+        for A in groups:
+            for Bg in groups:
+                if np.linalg.norm(Bg.centre + rc - A.centre) >= A.radius + Bg.radius:
+                    continue
+                lo, shape = _pair_region(grid, A, Bg, Bg.centre + rc)
+                wA, wB = A.on(lo, shape), Bg.on(lo - shift, shape)
+                for ia, m in enumerate(A.index):
+                    rho = np.conj(wA[ia])[None] * wB                                  # (nB, box)
+                    for tr, c0 in trans:
+                        f = tr(rho, lo).T.astype(np.complex64)                        # (nq, nB)
+                        writer.F[c0:c0 + f.shape[0], iR, Bg.index, m] = f
+                npair += 1
+    return npair
+
+###############################################################################
+
+def read_wout(path):
+    """lattice (rows a_i, A), final centres (A) and spreads (A^2), k grid"""
+    txt = open(path).read()
+    lat = np.zeros((3, 3))
+    for i, x, y, z in re.findall(r"a_([123])\s+([-\d.Ee+]+)\s+([-\d.Ee+]+)\s+([-\d.Ee+]+)", txt)[:3]:
+        lat[int(i) - 1] = float(x), float(y), float(z)
+    final = txt[txt.rindex("Final State"):] if "Final State" in txt else txt
+    rows = re.findall(r"WF centre and spread\s+(\d+)\s+\(\s*([-\d.]+),\s*([-\d.]+),\s*([-\d.]+)\s*\)\s+([\d.]+)",
+                      final)
+    nw = max(int(r[0]) for r in rows)
+    centres, spreads = np.zeros((nw, 3)), np.zeros(nw)
+    for r in rows[:nw]:
+        centres[int(r[0]) - 1] = float(r[1]), float(r[2]), float(r[3])
+        spreads[int(r[0]) - 1] = float(r[4])
+    g = re.search(r"Grid size\s*=\s*(\d+)\s*x\s*(\d+)\s*x\s*(\d+)", txt)
+    nk = tuple(int(v) for v in g.groups()) if g else None
+    return lat, centres, spreads, nk
+
+
+def read_hr(path):
+    """num_wann and the lattice vectors of a Wannier90 hr.dat"""
+    L = open(path).read().split("\n")
+    nw, nR = int(L[1]), int(L[2])
+    i = 3 + (nR + 14) // 15
+    R = np.array([[int(v) for v in l.split()[:3]] for l in L[i:i + nR * nw * nw:nw * nw]])
+    return nw, R
+
+
+def read_rdat(path):
+    """{(R1, R2, R3, m, n): <m,0|r|n,R> (3,) complex} of a Wannier90 _r.dat"""
+    L = open(path).read().split("\n")
+    nw, nR = int(L[1]), int(L[2])
+    out = {}
+    for l in L[3:3 + nR * nw * nw]:
+        s = l.split()
+        v = [float(x) for x in s[5:11]]
+        out[tuple(int(x) for x in s[:5])] = np.array([v[0] + 1j * v[1], v[2] + 1j * v[3], v[4] + 1j * v[5]])
+    return out
+
+
+def read_xsf(path):
+    """grid dimensions, origin (A), spanning vectors (A) and values (x fastest)"""
+    L = open(path).read().split("\n")
+    i = next(j for j, l in enumerate(L) if "BEGIN_DATAGRID_3D" in l)
+    n = [int(v) for v in L[i + 1].split()]
+    origin = np.array([float(v) for v in L[i + 2].split()])
+    span = np.array([[float(v) for v in L[i + 3 + k].split()] for k in range(3)])
+    vals = []
+    for l in L[i + 6:]:
+        if "END_DATAGRID" in l:
+            break
+        vals.extend(l.split())
+    data = np.array(vals[:n[0] * n[1] * n[2]], dtype=float)
+    return n, origin, span, data.reshape(n[2], n[1], n[0]).transpose(2, 1, 0)
+
+
+###############################################################################
+# basis_set-NP: the projections of seedname.nnkp (wannier90 -pp), one line per
+# Wannier function, in the order of the model:
+#   bindex aspecie ax ay az l m spin orbital
+# with the centre of the projection (A), the species of the atom on it (from the
+# Site table of seedname.wout; "X" when no atom is there: the s orbitals of
+# 'random' and any other off-site centre) and (l, m) in the convention of
+# sisl/SIESTA (m = -l..l; p: py, pz, px; d: dxy, dyz, dz2, dxz, dx2-y2), the
+# convention of every interface. Wannier90 numbers the real harmonics by
+# mr = 1..2l+1 (p: pz, px, py; d: dz2, dxz, dyz, dx2-y2, dxy; f: fz3, fxz2, fyz2,
+# fz(x2-y2), fxyz, fx(x2-3y2), fy(3x2-y2)); its hybrids (l < 0: sp, sp2, sp3,
+# sp3d, sp3d2) have no (l, m) and keep Wannier90's l and mr and its name. The
+# names refer to the z-axis/x-axis of each projection (the default axes unless
+# the .win rotates them).
+
+W90_TO_LM = {(0, 1): (0, 0),
+             (1, 1): (1, 0), (1, 2): (1, 1), (1, 3): (1, -1),
+             (2, 1): (2, 0), (2, 2): (2, 1), (2, 3): (2, -1), (2, 4): (2, 2), (2, 5): (2, -2),
+             (3, 1): (3, 0), (3, 2): (3, 1), (3, 3): (3, -1), (3, 4): (3, 2), (3, 5): (3, -2),
+             (3, 6): (3, 3), (3, 7): (3, -3)}
+ORBITAL_NAME = {(0, 0): "s",
+                (1, -1): "py", (1, 0): "pz", (1, 1): "px",
+                (2, -2): "dxy", (2, -1): "dyz", (2, 0): "dz2", (2, 1): "dxz", (2, 2): "dx2-y2",
+                (3, -3): "fy(3x2-y2)", (3, -2): "fxyz", (3, -1): "fyz2", (3, 0): "fz3",
+                (3, 1): "fxz2", (3, 2): "fz(x2-y2)", (3, 3): "fx(x2-3y2)"}
+W90_HYBRID = {-1: "sp", -2: "sp2", -3: "sp3", -4: "sp3d", -5: "sp3d2"}
+
+
+def read_nnkp_projections(path):
+    """[(centre (fractional), l, mr, spin)] of the projections block of a .nnkp
+    (spin 0, or +1/-1 for spinor_projections); [] for auto_projections"""
+    L = open(path).read().split("\n")
+    start = next((i for i, l in enumerate(L) if l.strip().lower() in ("begin projections",
+                                                                     "begin spinor_projections")), None)
+    if start is None:
+        return []
+    spinor = "spinor" in L[start].lower()
+    n = int(L[start + 1].split()[0])
+    out, i = [], start + 2
+    for _ in range(n):
+        v = L[i].split()
+        spin = int(float(L[i + 2].split()[0])) if spinor else 0
+        out.append((np.array([float(x) for x in v[:3]]), int(v[3]), int(v[4]), spin))
+        i += 3 if spinor else 2
+    return out
+
+
+def read_wout_atoms(path):
+    """[(species, fractional position)] of the Site table of a .wout"""
+    rows = re.findall(r"\|\s+([A-Za-z][A-Za-z0-9]{0,3})\s+\d+\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+\|"
+                      r"\s+[-\d.]+\s+[-\d.]+\s+[-\d.]+\s+\|", open(path).read())
+    return [(r[0], np.array([float(x) for x in r[1:4]])) for r in rows]
+
+
+def write_basis_set(path, lat, projections, atoms, tol=1e-2):
+    """basis_set-NP from the .nnkp projections and the atoms of the .wout; the
+    number of projections on no atom (species X)"""
+    nx = 0
+    with open(path, "w") as f:
+        f.write("bindex aspecie ax ay az l m spin orbital\n")
+        for b, (fc, l, mr, spin) in enumerate(projections):
+            sp = "X"
+            for name, fa in atoms:              # minimum image, Cartesian distance (A)
+                d = fc - fa
+                if np.linalg.norm((d - np.rint(d)) @ lat) < tol:
+                    sp = name
+                    break
+            nx += sp == "X"
+            if (l, mr) in W90_TO_LM:
+                l2, m2 = W90_TO_LM[(l, mr)]
+                orb = ORBITAL_NAME[(l2, m2)]
+            else:
+                l2, m2 = l, mr
+                orb = "{}-{}".format(W90_HYBRID[l], mr) if l in W90_HYBRID else "l{}mr{}".format(l, mr)
+            x, y, z = fc @ lat
+            f.write("{}   {}   {:.10f}   {:.10f}   {:.10f}   {}   {}   {}   {}\n".format(
+                b + 1, sp, x, y, z, l2, m2, spin, orb))
+    return nx
+
+
+def model_type(seed):
+    """SOC for a spinor model (spinors = true: 'begin spinor_projections' in seed.nnkp, or 'spinors = true'
+    in seed.win), NP otherwise, and where it was read from"""
+    if os.path.exists(seed + ".nnkp"):
+        if re.search(r"^\s*begin\s+spinor_projections", open(seed + ".nnkp").read(), re.I | re.M):
+            return "SOC", seed + ".nnkp (spinor_projections)"
+    if os.path.exists(seed + ".win"):
+        txt = "\n".join(l.split("!")[0].split("#")[0] for l in open(seed + ".win"))
+        m = re.search(r"^\s*spinors\s*[=:]?\s*(\S+)", txt, re.I | re.M)
+        if m:
+            on = m.group(1).strip().lower().strip(".") in ("true", "t")
+            return ("SOC" if on else "NP"), seed + ".win (spinors)"
+    return "NP", "no spinors in {0}.nnkp/{0}.win".format(seed)
+
+
+def write_params(path, lat, efermi, hr, kind="NP"):
+    with open(path, "w") as f:
+        f.write("{}\n{:.6f}\n{:.6f}\n".format(kind, 0.0, efermi))
+        f.write("".join("{:16.10f} {:16.10f} {:16.10f}\n".format(*v) for v in lat))
+        f.write(open(hr).read())
+
+
+def plotted_groups(seed, lat, centres, radius, nk):
+    """the plotted Wannier functions as window groups on their common grid"""
+    groups, grid, norms = [], None, []
+    for m in range(len(centres)):
+        n, origin, span, data = read_xsf("{}_{:05d}.xsf".format(seed, m + 1))
+        # the spanning vectors run from the first grid point to the last: n - 1 steps
+        M = np.rint(np.linalg.norm(lat, axis=1) * (np.array(n) - 1)
+                    / np.linalg.norm(span, axis=1)).astype(int)
+        S = np.zeros(3, dtype=int)
+        for i in range(3):
+            if n[i] % M[i] == 0:                 # Wannier90: S cells of M points
+                S[i] = n[i] // M[i]
+            elif (n[i] - 1) % M[i] == 0:         # the first point repeated at the end
+                S[i] = (n[i] - 1) // M[i]
+                data = np.take(data, range(n[i] - 1), axis=i)
+            else:
+                raise SystemExit("{}: the grid is not commensurate with the lattice".format(seed))
+        if grid is None:
+            grid = Grid(lat, M)
+        elif np.any(grid.M != M):
+            raise SystemExit("the plots of {} do not share one grid".format(seed))
+        f0 = origin @ np.linalg.inv(lat) * M
+        lo = np.rint(f0).astype(int)
+        if np.abs(f0 - lo).max() > 1e-3:
+            raise SystemExit("{}: the origin of the plot is not a grid point".format(seed))
+        # the window is one period along a_i when it spans the k grid there
+        per = [S[i] == (nk[i] if nk else 0) for i in range(3)]
+        norm = float(np.sum(data ** 2)) * grid.dV
+        norms.append(norm)
+        groups.append(Group([m], centres[m], radius[m], lo=lo,
+                                values=(data / np.sqrt(norm))[None].astype(np.float32), periodic=per))
+    return groups, grid, np.array(norms)
+
+
+def pair_dipole(grid, A, B, R):
+    """<m,0| r |n,R> of two plotted functions (window groups)"""
+    rc = np.asarray(R) @ grid.lat
+    lo, shape = _pair_region(grid, A, B, B.centre + rc)
+    wa, wb = A.on(lo, shape)[0], B.on(lo - np.asarray(R) * grid.M, shape)[0]
+    r = grid.points(lo, shape)
+    return np.einsum("abc,abcx->x", np.conj(wa) * wb, r) * grid.dV
+
+
+def fix_phases(grid, groups, rdat):
+    """p_n with w_n = p_n w~_n (w~ the plot), from r_mn(R) = conj(p_m) p_n r~_mn(R),
+    along the largest off-diagonal elements of seedname_r.dat"""
+    nw = len(groups)
+    cand = sorted(((float(np.linalg.norm(v)), k) for k, v in rdat.items()
+                   if (k[3] != k[4] or any(k[:3])) and abs(k[3] - k[4]) + sum(map(abs, k[:3])) > 0),
+                  reverse=True)
+    p = {0: 1.0 + 0j}
+    checks = []
+    while len(p) < nw:
+        for size, k in cand:
+            m, n = k[3] - 1, k[4] - 1
+            if (m in p) == (n in p) or size < 1e-6:
+                continue
+            R = np.array(k[:3])
+            rt = pair_dipole(grid, groups[m], groups[n], R)
+            r = rdat[k]
+            c = np.vdot(rt, r) / np.vdot(rt, rt)        # r = c rt, c = conj(p_m) p_n
+            if m in p:
+                p[n] = p[m] * c / abs(c)
+            else:
+                p[m] = p[n] * np.conj(c) / abs(c)
+            checks.append((k, abs(c)))
+            break
+        else:
+            raise SystemExit("the phases of functions {} are not fixed by seedname_r.dat".format(
+                sorted(set(range(nw)) - set(p))))
+    ph = np.array([p[m] for m in range(nw)])
+    for m, g in enumerate(groups):
+        g.values = (g.values * ph[m]).astype(np.complex64)
+    return ph, checks
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Wannier90 model -> WanTiBEXOS input (DFT= \"W\")")
+    ap.add_argument("seedname", help="Wannier90 seedname: reads seedname.wout and seedname_hr.dat "
+                                     "(and seedname_r.dat, the plotted functions for --formfactor)")
+    ap.add_argument("--type", choices=["auto", "NP", "SOC"], default="auto",
+                    help="type written in the first line of the file: SOC for a spinor model (spinors = true), NP "
+                         "otherwise; auto reads it from seedname.nnkp (spinor_projections) or seedname.win "
+                         "(spinors) [auto]")
+    ap.add_argument("--efermi", type=float, default=0.0, help="Fermi level in eV written in the header of the file [0.0]")
+    ap.add_argument("--formfactor", action="store_true",
+                    help="also write seedname_ff.bin, the form factors of the Wannier functions")
+    ap.add_argument("--mesh", type=int, nargs=3, default=None, metavar=("NGX", "NGY", "NGZ"),
+                    help="--formfactor: the k-point mesh of the BSE (required)")
+    ap.add_argument("--ff-ecut", type=float, default=100.0, help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV [100]")
+    ap.add_argument("--ff-radius", type=float, default=5.0, help="--formfactor: each Wannier function is cut at this many sqrt(spread) from its centre [5.0]")
+    ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
+    a = ap.parse_args()
+    if a.formfactor and a.mesh is None:
+        ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")
+    seed = a.seedname
+    lat, centres, spreads, nk = read_wout(seed + ".wout")
+    nw, Rhr = read_hr(seed + "_hr.dat")
+    if nw != len(centres):
+        raise SystemExit("{}.wout has {} functions, {}_hr.dat {}".format(seed, len(centres), seed, nw))
+    if a.formfactor:
+        radius = a.ff_radius * np.sqrt(spreads)
+        R = lattice_vectors(lat, centres, radius, periodic=[bool(np.any(Rhr[:, i])) for i in range(3)])
+        Qd, Qe = direct_q(lat, a.mesh), exchange_g(lat, a.ff_ecut)
+        ffname = seed + "_ff.bin"
+        confirm_size(ffname, nw, len(R), len(Qd) + len(Qe), a.yes, len(Qd), len(Qe))
+    if os.path.exists(seed + "_wsvec.dat"):
+        # after each "R1 R2 R3 m n" line: the number of images, then their shifts
+        rows = [l.split() for l in open(seed + "_wsvec.dat").read().split("\n")[1:] if l.strip()]
+        if any((len(r) == 1 and r[0] != "1") or (len(r) == 3 and r != ["0", "0", "0"]) for r in rows):
+            print("warning: {}_wsvec.dat has images other than R itself (use_ws_distance); "
+                  "WanTiBEXOS does not apply them".format(seed))
+    if a.type == "auto":
+        kind, why = model_type(seed)
+    else:
+        kind, why = a.type, "--type"
+    write_params("{}-{}.dat".format(seed, kind), lat, a.efermi, seed + "_hr.dat", kind)
+    print("wrote {0}-{1}.dat (type {1}, from {2}; DFT= \"W\", PARAMS_FILE); BSE_CENTER_FILE: {0}_r.dat".format(
+        seed, kind, why))
+    bs = "basis_set-" + kind
+    if not os.path.exists(seed + ".nnkp"):
+        print("{} not written: no {}.nnkp (wannier90 -pp)".format(bs, seed))
+    else:
+        proj = read_nnkp_projections(seed + ".nnkp")
+        if not proj:
+            print("{} not written: {}.nnkp has no projections (auto_projections)".format(bs, seed))
+        elif len(proj) != nw:
+            print("{} not written: {}.nnkp has {} projections, the model {} functions".format(
+                bs, seed, len(proj), nw))
+        else:
+            nx = write_basis_set(bs, lat, proj, read_wout_atoms(seed + ".wout"))
+            print("wrote {} ({} functions, {} on no atom: species X{})".format(
+                bs, nw, nx, "; spinors in Wannier90's order, up and down alternating per projection"
+                if kind == "SOC" else ""))
+    if not a.formfactor:
+        return 0
+
+    if not os.path.exists(seed + "_r.dat"):
+        raise SystemExit("--formfactor needs {}_r.dat (write_rmn = .true.) for the phases".format(seed))
+    groups, grid, norms = plotted_groups(seed, lat, centres, radius, nk)
+    ph, checks = fix_phases(grid, groups, read_rdat(seed + "_r.dat"))
+    kept = []
+    for g in groups:                     # the norm within the radius
+        lo, shape = grid.box(g.centre, g.radius, maxwidth=g.period)
+        pts = grid.points(lo, shape) - g.centre
+        w = g.on(lo, shape)[0]
+        kept.append(float(np.sum(np.abs(w) ** 2 * (np.sum(pts * pts, axis=-1) <= g.radius ** 2))) * grid.dV)
+    wr = FFWriter(ffname, lat, centres, R, np.vstack([Qd, Qe]), len(Qd), a.mesh, a.ff_ecut)
+    compute(wr, grid, groups, R, [(Qd, 0), (Qe, len(Qd))])
+    wr.close()
+    ff = read_ff(ffname)
+    iq0 = int(np.argmin(np.abs(Qd).sum(axis=1)))
+    S = np.asarray(ff["F"][iq0], dtype=complex)
+    dS = max(float(np.abs(S[iR] - (np.eye(nw) if not np.any(Ri) else 0.0)).max()) for iR, Ri in enumerate(R))
+    rdat = read_rdat(seed + "_r.dat")
+    dr = max(float(np.abs(pair_dipole(grid, groups[k[3] - 1], groups[k[4] - 1], np.array(k[:3]))
+                          - rdat[k]).max()) for k, _ in checks)
+    print("form factors: {} written (BSE_FF_FILE; grid {}x{}x{} per cell); plots normalised by {:.4g}-{:.4g}; "
+          "norm within the radii {:.5f}-{:.5f}".format(ffname, *grid.M, 1 / np.sqrt(norms.max()),
+                                                        1 / np.sqrt(norms.min()), min(kept), max(kept)))
+    print("  phases of the plots: {}; max |r_mn(R) - Wannier90's| on the {} pairs that fixed them: {:.1e} A".format(
+        " ".join("{:+.0f}".format(np.angle(p, deg=True)) for p in ph), len(checks), dr))
+    print("  max |F(R;0) - delta| {:.1e}".format(dS))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

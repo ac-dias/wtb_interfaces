@@ -1,0 +1,10 @@
+#!/bin/bash
+#PBS -N gpaw-mos2
+#PBS -l select=1:ncpus=16:mpiprocs=16
+#PBS -l walltime=02:00:00
+#PBS -j oe
+# Example job script (PBS): adapt the resources, the scheduler directives and the way the programs
+# below are made available on your machine (environment modules, PATH, ...).
+cd "$PBS_O_WORKDIR"
+# make available here: GPAW (gpaw-python, with GPAW_SETUP_PATH pointing to the PAW setups)
+mpirun -np 16 gpaw-python mos2_gpaw.py

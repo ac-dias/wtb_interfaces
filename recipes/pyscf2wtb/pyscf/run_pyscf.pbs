@@ -1,0 +1,11 @@
+#!/bin/bash
+#PBS -N pyscf-mos2-soc
+#PBS -l select=1:ncpus=32
+#PBS -l walltime=24:00:00
+#PBS -j oe
+# Example job script (PBS): adapt the resources, the scheduler directives and the way the programs
+# below are made available on your machine (environment modules, PATH, ...).
+cd "$PBS_O_WORKDIR"
+# make available here: a Python with PySCF (python3 below)
+export OMP_NUM_THREADS=32
+python3 mos2_pyscf.py > mos2_pyscf.log 2>&1

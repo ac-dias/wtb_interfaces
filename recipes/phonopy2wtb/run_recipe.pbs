@@ -1,0 +1,22 @@
+#!/bin/bash
+#PBS -N phonopy2wtb-mos2
+#PBS -l select=1:ncpus=4
+#PBS -l walltime=00:30:00
+#PBS -j oe
+# Example job script (PBS): adapt the resources, the scheduler directives and the way the programs
+# below are made available on your machine (environment modules, PATH, ...).
+# phonopy outputs -> dynamical matrix as a WanTiBEXOS NP "Hamiltonian" -> WanTiBEXOS bands (omega^2) -> figure
+cd "$PBS_O_WORKDIR"
+P=python3                                                    # a Python with phonopy, numpy, matplotlib
+cd out-interface
+$P ../phonopy2wtb.py ../phonopy/phonopy_disp.yaml --fc ../phonopy/FORCE_CONSTANTS \
+   -o tb_phonon.dat --basis-out basis_phonon.dat \
+   --band '0 0 0  1/2 0 0  1/3 1/3 0  0 0 0' --band-points 100 \
+   --kpath-out kpoints_phonon.dat --ref-out bands_phonopy_ref.dat --check
+cp tb_phonon.dat kpoints_phonon.dat ../wtb/
+cd ../wtb
+# make available here: WanTiBEXOS (wtb.x)
+wtb.x < input.dat > wtb.log 2>&1
+cd ..
+$P compare_bands.py wtb/out/bands.dat out-interface/bands_phonopy_ref.dat --nocpf 3 --klabels 'G M K G' -o bands_compare.png
+$P compare_bands.py wtb/out/bands.dat out-interface/bands_phonopy_ref.dat --nocpf 3 --klabels 'G M K G' --omega -o bands_compare_omega.png

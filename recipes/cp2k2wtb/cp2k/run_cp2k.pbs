@@ -1,0 +1,11 @@
+#!/bin/bash
+#PBS -N cp2k-mos2
+#PBS -l select=1:ncpus=16:mpiprocs=16
+#PBS -l walltime=04:00:00
+#PBS -j oe
+# Example job script (PBS): adapt the resources, the scheduler directives and the way the programs
+# below are made available on your machine (environment modules, PATH, ...).
+cd "$PBS_O_WORKDIR"
+# make available here: CP2K (cp2k.psmp; CP2K_DATA_DIR pointing to its data)
+export OMP_NUM_THREADS=1
+mpirun -np 16 cp2k.psmp -i mos2_np.inp -o mos2_np.out

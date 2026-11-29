@@ -1,0 +1,23 @@
+phonopy2wtb 0.1.0
+  structure      : ../phonopy/phonopy_disp.yaml
+  forces         : ../phonopy/FORCE_CONSTANTS
+  atoms/basis    : 3 atoms -> 9 modes
+  supercell      : [4, 4, 1]
+  calculator     : vasp (default) (lengths x 1 -> Angstrom)
+  R vectors      : 27
+  units          : omega^2 in THz^2 (conv. factor 244.4)
+  hermiticity    : max|D(R)-D(-R)^T| = 4.036e-02 (enforced)
+  written        : tb_phonon.dat
+  basis          : basis_phonon.dat (cartesian)
+  kpath          : kpoints_phonon.dat
+  reference      : bands_phonopy_ref.dat
+  check          : 300 q-points, max|dw2| = 4.832e-13 THz^2 (max w2 = 193) -> OK
+Loading wtb
+  Loading requirement: ifort-2022
+shift (max band 3) = 48.133373
+max |w2_wtb - w2_phonopy| = 1.004e-04   (max w2 = 192.9672)
+figure: bands_compare.png
+shift (max band 3) = 48.133373
+max |w2_wtb - w2_phonopy| = 1.004e-04   (max w2 = 192.9672)
+max |w_wtb - w_phonopy| = 1.624e-03   (max w = 13.8913)
+figure: bands_compare_omega.png

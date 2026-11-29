@@ -1,0 +1,14 @@
+# internal: tests, test data and project notes
+/test/
+/CLAUDE.md
+
+# Python
+__pycache__/
+*.py[cod]
+
+# LaTeX intermediates (docs/manual is built with tectonic or pdflatex)
+docs/manual/*.aux
+docs/manual/*.log
+docs/manual/*.toc
+docs/manual/*.out
+docs/manual/*.synctex.gz

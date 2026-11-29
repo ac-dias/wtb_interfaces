@@ -1,0 +1,161 @@
+--- a/src/soc/output_realspace_hs_soc.f90
++++ b/src/soc/output_realspace_hs_soc.f90
+@@ -0,0 +1,94 @@
++!****s* FHI-aims/output_realspace_hs_soc
++!*  NAME
++!*    output_realspace_hs_soc
++!*  SYNOPSIS
++subroutine output_realspace_hs_soc(ld_soc_matrix, soc_matrix)
++!*  PURPOSE
++!*    Writes the real-space matrices of the converged Kohn-Sham Hamiltonian H(R), the overlap S(R)
++!*    and the three components of the spin-orbit operator Pi(R) (the soc_matrix of
++!*    integrate_soc_matrix, prefactors included) for every Bravais vector R of the Hamiltonian
++!*    index, to the file realspace-hs-soc.out (keyword  output realspace_hs_soc  in control.in).
++!*
++!*    Added by the WanTiBEXOS interfaces (interfaces_wtb) patch: FHI-aims prints H and S only
++!*    folded to Gamma for periodic systems (output h_s_matrices) and never prints the SOC matrix.
++!*
++!*    Format (text, atomic units: Hartree, bohr):
++!*      # realspace-hs-soc.out (FHI-aims, patch interfaces_wtb)
++!*      n_basis n_spin n_cells n_entries
++!*      lattice_vector(1:3,1)   (bohr, three lines)
++!*      ...
++!*      then n_cells lines:   i_cell  R1 R2 R3        (cell_index, units of the lattice vectors)
++!*      then n_entries lines: i_cell  i  j  S  H(spin 1) [H(spin 2)]  Pi_x  Pi_y  Pi_z
++!*    with i <= j (the packed upper triangle of FHI-aims, PM_index): the element <i,0|X|j,R> of the
++!*    cell R = cell_index(i_cell,:). The other triangle follows from X_ji(-R) = X_ij(R) for H and S
++!*    and Pi_ji(-R) = -Pi_ij(R) (Pi is real and antisymmetric). FHI-aims builds the SOC operator in
++!*    the Bloch basis as  V_c(k) = -i sum_R exp(i k.R) Pi_c(R)  (construct_soc_hamiltonian) and
++!*    H_SOC = sigma_x V_x + sigma_y V_y + sigma_z V_z.
++!*  USES
++  use dimensions, only: n_basis, n_spin, n_hamiltonian_matrix_size, n_periodic
++  use runtime_choices, only: use_local_index, packed_matrix_format, PM_index
++  use pbc_lists, only: index_hamiltonian, column_index_hamiltonian, cell_index, &
++      n_cells_in_hamiltonian
++  use physics, only: hamiltonian, overlap_matrix
++  use geometry, only: lattice_vector
++  use mpi_tasks, only: myid
++  use localorb_io, only: localorb_info
++  implicit none
++!*  ARGUMENTS
++  integer, intent(in) :: ld_soc_matrix
++  real*8, intent(in) :: soc_matrix(ld_soc_matrix, 3)
++!*  SOURCE
++  character*150 :: info_str
++  integer :: i_cell, i_basis_1, i_basis_2, i_index, n_entries, i_spin
++  integer, parameter :: unit_out = 77
++
++  if (use_local_index) then
++    write(info_str, '(2X,A)') "output realspace_hs_soc: not available with use_local_index (skipped)"
++    call localorb_info(info_str)
++    return
++  end if
++  if (n_periodic == 0 .or. packed_matrix_format /= PM_index) then
++    write(info_str, '(2X,A)') "output realspace_hs_soc: only for periodic systems (packed index format) (skipped)"
++    call localorb_info(info_str)
++    return
++  end if
++  if (myid /= 0) return
++
++  n_entries = 0
++  do i_cell = 1, n_cells_in_hamiltonian - 1
++    do i_basis_2 = 1, n_basis
++      if (index_hamiltonian(1, i_cell, i_basis_2) > 0) then
++        n_entries = n_entries + index_hamiltonian(2, i_cell, i_basis_2) &
++                    - index_hamiltonian(1, i_cell, i_basis_2) + 1
++      end if
++    end do
++  end do
++
++  open(unit_out, file="realspace-hs-soc.out", status="replace", action="write")
++  write(unit_out, '(A)') "# realspace-hs-soc.out (FHI-aims, patch interfaces_wtb): H, S, Pi_x,y,z (Hartree, bohr)"
++  write(unit_out, '(4I12)') n_basis, n_spin, n_cells_in_hamiltonian - 1, n_entries
++  write(unit_out, '(3ES25.16)') lattice_vector(1:3, 1)
++  write(unit_out, '(3ES25.16)') lattice_vector(1:3, 2)
++  write(unit_out, '(3ES25.16)') lattice_vector(1:3, 3)
++  do i_cell = 1, n_cells_in_hamiltonian - 1
++    write(unit_out, '(4I8)') i_cell, cell_index(i_cell, 1:3)
++  end do
++  do i_cell = 1, n_cells_in_hamiltonian - 1
++    do i_basis_2 = 1, n_basis
++      if (index_hamiltonian(1, i_cell, i_basis_2) > 0) then
++        do i_index = index_hamiltonian(1, i_cell, i_basis_2), index_hamiltonian(2, i_cell, i_basis_2)
++          i_basis_1 = column_index_hamiltonian(i_index)
++          write(unit_out, '(3I8,*(ES25.16))') i_cell, i_basis_1, i_basis_2, overlap_matrix(i_index), &
++               (hamiltonian(i_index, i_spin), i_spin = 1, n_spin), soc_matrix(i_index, 1:3)
++        end do
++      end if
++    end do
++  end do
++  close(unit_out)
++
++  write(info_str, '(2X,A,I10,A,I6,A)') "output realspace_hs_soc: realspace-hs-soc.out written (", &
++       n_entries, " elements, ", n_cells_in_hamiltonian - 1, " cells)"
++  call localorb_info(info_str)
++
++end subroutine output_realspace_hs_soc
++!******
+--- a/src/soc/CMakeLists.txt
++++ b/src/soc/CMakeLists.txt
+@@ -18,5 +18,6 @@
+   ${CMAKE_CURRENT_LIST_DIR}/evaluate_soc_shell.f90
+   ${CMAKE_CURRENT_LIST_DIR}/get_dipolematrix_soc.f90
+   ${CMAKE_CURRENT_LIST_DIR}/integrate_soc_matrix.f90
++  ${CMAKE_CURRENT_LIST_DIR}/output_realspace_hs_soc.f90
+   ${CMAKE_CURRENT_LIST_DIR}/soc_debug.f90
+   ${CMAKE_CURRENT_LIST_DIR}/update_soc_matrix.f90)
+--- a/src/runtime_choices.f90
++++ b/src/runtime_choices.f90
+@@ -851,6 +851,8 @@
+       logical :: wantDebug
+ 
+       logical :: out_matrices
++      ! interfaces_wtb patch: write H(R), S(R) and the SOC matrix Pi(R) of every cell
++      logical :: out_realspace_hs_soc = .false.
+       logical :: out_matrices_format_2005
+       logical :: out_overlap_elsi
+       logical :: out_hamiltonian_elsi
+--- a/src/read_control.f90
++++ b/src/read_control.f90
+@@ -642,6 +642,7 @@
+       out_overlap  = .false.
+       out_hamiltonian  = .false.
+       out_matrices = .false.
++      out_realspace_hs_soc = .false.
+       out_cc4s = .false.
+       out_matrices_format_2005 = .false.
+       out_quadrupole_moment = .false.
+@@ -9599,6 +9600,13 @@
+               use_full_spectrum = .true.
+               !use_prodbas=.true.
+ 
++            else if (desc_str.eq.'realspace_hs_soc') then
++               ! interfaces_wtb patch: H(R), S(R) and the SOC matrix of every cell (with include_spin_orbit)
++               write (info_str,'(2X,A)') &
++                 "H(R), S(R) and the SOC matrix of every cell will be written to realspace-hs-soc.out."
++               call localorb_info(info_str)
++               out_realspace_hs_soc = .true.
++
+             else if (desc_str.eq.'h_s_matrices') then
+ 
+                write (info_str,'(2X,A)') &
+--- a/src/soc/calculate_second_variational_soc.f90
++++ b/src/soc/calculate_second_variational_soc.f90
+@@ -23,6 +23,7 @@
+       n_k_points_task, n_basis, n_hamiltonian_matrix_size, n_k_points, &
+       n_periodic, n_spin, n_states, n_write_soc_eigenvectors, &
+       save_soc_perturbed_eigenvectors, force_occupation_projector, atomic_zora_soc
++  use runtime_choices, only: out_realspace_hs_soc
+   use runtime_choices, only: calculate_work_function, occupation_type, out_dos,&
+       out_k_points_eigenvalues, pert_dos_on, real_eigenvectors, &
+       use_dipole_correction, use_scalapack, use_symmetry_reduced_k_grid, &
+@@ -663,6 +664,9 @@
+ 
+   call integrate_soc_matrix (rho,hartree_potential,partition_tab,soc_matrix)
+ 
++  ! interfaces_wtb patch: real-space H, S and SOC matrices of every cell (output realspace_hs_soc)
++  if (out_realspace_hs_soc) call output_realspace_hs_soc(ld_soc_matrix, soc_matrix)
++
+   if (calculate_mae) then
+     call aims_allocate(soc_matrix_ref, ld_soc_matrix, 3, "+soc_matrix_ref")
+     soc_matrix_ref = soc_matrix

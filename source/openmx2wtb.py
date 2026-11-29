@@ -1,0 +1,810 @@
+#!/usr/bin/env python3
+"""OpenMX H(R) and S(R) -> WanTiBEXOS tight-binding file and basis file.
+
+    python3 openmx2wtb.py SYSTEM.scfout [-o OUTDIR] [--name openmx] [--efermi EV] [--rmatrix]
+                          [--formfactor --mesh NGX NGY NGZ [--ff-ecut 100] [--ff-spacing 0.15]
+                           [--pao-dir DIR] [--yes]]
+
+Reads the .scfout that OpenMX (3.9, 4.0: scfout format 3) writes with
+'HS.fileout on' and writes
+
+  <name>-<TYPE>.dat   H(R) - E0 S(R) and S(R) in the non-orthogonal WanTiBEXOS
+                      layout (as siesta2wtb.py --format text, DFT= S), eV and
+                      Angstrom, Fermi level 0
+  basis_set-<TYPE>    bindex species x y z l m spin orbital
+  <name>-<TYPE>_r.dat with --rmatrix: the position matrix <m,0|r|n,R> of the
+                      basis (Angstrom), in the layout of siesta2wtb.py --rmatrix
+                      (Wannier90 seedname_r.dat; BSE_CENTER_FILE)
+  <name>-<TYPE>_ff.bin with --formfactor: the form factors <m,0|exp(iQ.r)|n,R>
+                      of the basis (BSE_FF_FILE), for the Q of the BSE mesh
+                      --mesh and the G up to --ff-ecut eV
+
+TYPE is NP (scf.SpinPolarization off), SP (on) or SOC (nc, with or without
+scf.SpinOrbit.Coupling: 2n x 2n spinors, up block first).
+
+The .scfout holds, for every atom and each of its neighbours (atom natn in the
+cell atv_ijk[ncn]), the blocks <i,0|H|j,R> and <i,0|S|j,R> in Hartree; the
+input file of the run is appended at its end, from which the species, their
+basis (e.g. Mo7.0-s2p1d1) and the atom list come. Spin blocks (Band_DFT_NonCol.c):
+
+  H_uu = Hks[0] + i iHks[0],  H_dd = Hks[1] + i iHks[1],
+  H_ud = Hks[2] + i (Hks[3] + iHks[2]),  H_du(R) = H_ud(-R)^+
+
+(iHks: spin-orbit and DFT+U, only for SpinP_switch = 3). S is spin diagonal.
+
+Energy zero E0: the chemical potential of the run (ChemP of the .scfout), or
+--efermi (eV). For an insulator OpenMX's ChemP at finite electronic
+temperature lies inside the gap, as wtb.x needs.
+
+Orbitals (Get_Orbitals.c): atom by atom; for each atom l = 0, 1, ...; for each
+l its radial functions (the multiplicity of the basis string, s2 = two); for
+each of them the real harmonics in OpenMX's order, all with the plain
+Cartesian sign (no Condon-Shortley phase):
+  p: px py pz;  d: d3z2-r2 dx2-y2 dxy dxz dyz;
+  f: f5z3-3zr2 f5xz2-xr2 f5yz2-yr2 fz(x2-y2) fxyz fx(x2-3y2) fy(3x2-y2)
+basis_set-* names them in the (l, m) convention of sisl (m = -l..l). The H is
+left in OpenMX's order. g shells (l = 4) are not named: basis_set-* is not
+written then. With orbital optimization (Orbital.Opt) the H is in the
+contracted basis; if the orbital count of the basis strings differs from the
+one of the .scfout, basis_set-* is not written either.
+
+--rmatrix: X_ij(R) = <i,0| r |j,R>, absolute coordinates in the frame of
+basis_set-*, spin diagonal. OpenMX computes it on its real-space grid with r
+measured from the atom A of orbital i (OLPpo, Calc_OLPpo in SCF2File.c), so
+X = OLPpo + tau_A S. Printed checks: X_ij(R) - X_ji(-R) = R S_ij(R) (r is not
+translation invariant) and <i|r|i> = tau_i,
+which hold only with that origin (their size is the accuracy of OpenMX's grid,
+scf.energycutoff).
+
+--formfactor: F_mn(R; Q) = <phi_m,0| exp(iQ.r) |phi_n,R>, as siesta2wtb.py
+--formfactor (format and Q sets in the comment above FF_MAGIC). The orbitals
+are rebuilt as OpenMX builds them (Get_Orbitals.c): the radial functions of the
+.pao file of each species (the first ones of each l, by the basis string;
+cubic spline in r, zero beyond radial.cutoff.pao) times the real harmonics AF.
+The .pao files come from DATA.PATH of the input (relative to the .scfout),
+else $OPENMX_DATA, or --pao-dir. F(R; 0) is the overlap, compared with
+OpenMX's S(R) (computed by OpenMX in Fourier space, an independent check).
+Not with orbital optimization (Orbital.Opt: contracted orbitals).
+
+Needs numpy (and scipy for --formfactor).
+"""
+import argparse
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+
+HARTREE = 27.211386245988          # eV
+BOHR = 0.529177210903              # Angstrom
+SCFOUT_VERSION = 3
+MAX_LINE = 256                     # the input file is stored in lines of 256 chars
+
+# OpenMX's real harmonics (Get_Orbitals.c, AF[l][M]) as (l, m) of sisl
+OPENMX_LM = {0: [0], 1: [1, -1, 0], 2: [0, 2, -2, 1, -1], 3: [0, 1, -1, 2, -2, 3, -3]}
+ORBITAL_NAME = {(0, 0): "s",
+                (1, -1): "py", (1, 0): "pz", (1, 1): "px",
+                (2, -2): "dxy", (2, -1): "dyz", (2, 0): "dz2", (2, 1): "dxz", (2, 2): "dx2-y2",
+                (3, -3): "fy(3x2-y2)", (3, -2): "fxyz", (3, -1): "fyz2", (3, 0): "fz3",
+                (3, 1): "fxz2", (3, 2): "fz(x2-y2)", (3, 3): "fx(x2-3y2)"}
+SHELL_L = {"s": 0, "p": 1, "d": 2, "f": 3, "g": 4}
+
+
+def orbital_name(l, m):
+    """s, px, ..., the last column of basis_set-*"""
+    return ORBITAL_NAME.get((int(l), int(m)), "l%dm%d" % (int(l), int(m)))
+
+
+# ------------------------------------------------------------------ .scfout
+class Reader:
+    """sequential reads of a binary file of one endianness"""
+
+    def __init__(self, raw, endian):
+        self.raw, self.pos, self.e = raw, 0, endian
+
+    def ints(self, n):
+        v = np.frombuffer(self.raw, dtype=self.e + "i4", count=n, offset=self.pos)
+        self.pos += 4 * n
+        return v.astype(int)
+
+    def doubles(self, n):
+        v = np.frombuffer(self.raw, dtype=self.e + "f8", count=n, offset=self.pos)
+        self.pos += 8 * n
+        return v
+
+
+def read_scfout(path):
+    """the content of a .scfout (read_scfout.c of OpenMX 4.0, format 3), in
+    Hartree and Bohr; the matrices as lists of blocks per (atom, neighbour)"""
+    raw = Path(path).read_bytes()
+    for e in "<>":
+        head = np.frombuffer(raw, dtype=e + "i4", count=6)
+        if head[0] > 0 and 0 <= head[1] < 4 * (SCFOUT_VERSION + 1):
+            break
+    else:
+        raise SystemExit(f"{path}: not a .scfout file")
+    f = Reader(raw, e)
+    natom, sv, _, _, _, ncell = f.ints(6)
+    spinp, version = sv % 4, sv // 4
+    if version != SCFOUT_VERSION:
+        raise SystemExit(f"{path}: .scfout format {version}; this script reads format {SCFOUT_VERSION} "
+                         "(OpenMX 3.9 and 4.0)")
+    if spinp == 2:
+        raise SystemExit(f"{path}: SpinP_switch = 2 is not a spin type of OpenMX")
+    order_max = int(f.ints(1)[0])
+    f.doubles(4 * (ncell + 1))                                   # atv (Bohr)
+    atv_ijk = f.ints(4 * (ncell + 1)).reshape(-1, 4)[:, 1:]
+    tno = f.ints(natom)
+    fnan = f.ints(natom)
+    natn = [f.ints(n + 1) - 1 for n in fnan]                     # 0-based atoms
+    ncn = [f.ints(n + 1) for n in fnan]
+    tv = f.doubles(12).reshape(3, 4)[:, 1:]
+    f.doubles(12)                                                # rtv
+    xyz = f.doubles(4 * natom).reshape(natom, 4)[:, 1:]
+    shapes = [(tno[a], tno[b]) for a in range(natom) for b in natn[a]]
+    size = sum(p * q for p, q in shapes)
+
+    def blocks():
+        flat = f.doubles(size)
+        out, k = [], 0
+        for p, q in shapes:
+            out.append(flat[k:k + p * q].reshape(p, q))
+            k += p * q
+        return out
+
+    Hks = [blocks() for _ in range(spinp + 1)]
+    iHks = [blocks() for _ in range(3)] if spinp == 3 else None
+    OLP = blocks()
+    # <i,0| (r - tau_A)^(order+1) |j,R>, tau_A the atom of i (Calc_OLPpo in SCF2File.c)
+    OLPpo = [[blocks() for _ in range(order_max)] for _ in range(3)]
+    OLPpo = [d[0] for d in OLPpo] if order_max > 0 else None
+    for _ in range(3):                                           # OLPmo
+        blocks()
+    for _ in range(spinp + 1):                                   # DM
+        blocks()
+    for _ in range(2):                                           # iDM
+        blocks()
+    f.ints(1)                                                    # Solver
+    d = f.doubles(10)
+    nline = int(f.ints(1)[0]) if f.pos < len(raw) else 0
+    text = []
+    for _ in range(nline):
+        s = raw[f.pos:f.pos + MAX_LINE]
+        f.pos += MAX_LINE
+        text.append(s.split(b"\0")[0].decode("latin-1").rstrip("\n"))
+    pairs = [(a, b, tuple(int(x) for x in atv_ijk[c])) for a in range(natom)
+             for b, c in zip(natn[a], ncn[a])]
+    return dict(natom=natom, spinp=spinp, tno=tno, cell=tv, xyz=xyz, pairs=pairs, Hks=Hks,
+                iHks=iHks, OLP=OLP, OLPpo=OLPpo, chemp=float(d[0]), etemp=float(d[1]), nelec=float(d[8]),
+                input="\n".join(text), dir=str(Path(path).resolve().parent))
+
+
+def real_space(sc, e0):
+    """{R: (H(R) - e0 S(R), S(R))} in eV on the full basis (2n x 2n spinors for
+    SOC, up block first; block diagonal for SP), R integer, H_ij(R) = <i,0|H|j,R>"""
+    tno, spinp = sc["tno"], sc["spinp"]
+    first = np.concatenate([[0], np.cumsum(tno)])
+    no = int(first[-1])
+    ns = 1 if spinp == 0 else 2
+    out = {}
+    for k, (a, b, R) in enumerate(sc["pairs"]):
+        if R not in out:
+            out[R] = (np.zeros((ns * no, ns * no), complex), np.zeros((ns * no, ns * no)))
+        H, S = out[R]
+        ia, ib = slice(first[a], first[a + 1]), slice(first[b], first[b + 1])
+        s = sc["OLP"][k]
+        if spinp == 3:
+            hk, ih = [h[k] for h in sc["Hks"]], [h[k] for h in sc["iHks"]]
+            uu, dd = hk[0] + 1j * ih[0], hk[1] + 1j * ih[1]
+            ud = hk[2] + 1j * (hk[3] + ih[2])
+            blocks = ((0, 0, uu), (1, 1, dd), (0, 1, ud))
+        else:
+            blocks = [(sp, sp, sc["Hks"][sp][k]) for sp in range(ns)]
+        for s1, s2, h in blocks:
+            H[s1 * no + first[a]:s1 * no + first[a + 1], s2 * no + first[b]:s2 * no + first[b + 1]] += h
+        for sp in range(ns):
+            S[sp * no:(sp + 1) * no, sp * no:(sp + 1) * no][ia, ib] += s
+    if spinp == 3:                                   # H_du(R) = H_ud(-R)^+
+        for R, (H, _) in out.items():
+            mR = tuple(-x for x in R)
+            if mR not in out:
+                raise SystemExit(f"the .scfout has R = {R} but not -R")
+            H[no:, :no] = out[mR][0][:no, no:].conj().T
+    for H, S in out.values():
+        H -= e0 * S
+        H *= HARTREE
+    herm = max(np.abs(out[R][0] - out[tuple(-x for x in R)][0].conj().T).max() for R in out)
+    if herm > 1e-6:                                  # OpenMX's own H is Hermitian to ~1e-8 eV
+        print(f"WARNING: H(R) - H(-R)^+ up to {herm:.1e} eV", file=sys.stderr)
+    return dict(sorted(out.items(), key=lambda kv: (sum(map(abs, kv[0])), kv[0])))
+
+
+def position_matrix(sc):
+    """{R: X (no, no, 3)} in Angstrom, X_ij(R) = <i,0| r |j,R> in absolute coordinates (the frame
+    of basis_set-*): the OLPpo of the .scfout, r measured from the atom A of i, plus tau_A S_ij(R)"""
+    if sc["OLPpo"] is None:
+        raise SystemExit("the .scfout has no position matrix (order_max = 0)")
+    tno = sc["tno"]
+    first = np.concatenate([[0], np.cumsum(tno)])
+    no = int(first[-1])
+    out = {}
+    for k, (a, b, R) in enumerate(sc["pairs"]):
+        X = out.setdefault(R, np.zeros((no, no, 3)))
+        for d in range(3):
+            X[first[a]:first[a + 1], first[b]:first[b + 1], d] += (
+                sc["OLPpo"][d][k] + sc["xyz"][a][d] * sc["OLP"][k])
+    for X in out.values():
+        X *= BOHR
+    return out
+
+
+def check_position_matrix(X, sc):
+    """the largest |X_ij(R) - X_ji(-R) - R S_ij(R)| and |X_ii(0) - tau_i S_ii(0)| (A). r is not
+    translation invariant: <j,0|r|i,-R> = <i,0|r - R|j,R>. Both vanish only with the right
+    origin (the atom of i in OpenMX's OLPpo); their size is the accuracy of OpenMX's grid"""
+    tno = sc["tno"]
+    first = np.concatenate([[0], np.cumsum(tno)])
+    no = int(first[-1])
+    S = {}
+    for k, (a, b, R) in enumerate(sc["pairs"]):
+        S.setdefault(R, np.zeros((no, no)))[first[a]:first[a + 1], first[b]:first[b + 1]] = sc["OLP"][k]
+    cell = sc["cell"] * BOHR
+    trans = max(np.abs(Xr - X[tuple(-x for x in R)].transpose(1, 0, 2)
+                       - S[R][:, :, None] * (np.array(R) @ cell)).max() for R, Xr in X.items())
+    tau = np.repeat(sc["xyz"] * BOHR, tno, axis=0)
+    diag = np.abs(np.einsum("iid->id", X[(0, 0, 0)]) - tau * np.diag(S[(0, 0, 0)])[:, None]).max()
+    return trans, diag
+
+
+def write_rmatrix(path, X, nspin, source):
+    """seedname_r.dat layout (as siesta2wtb.py --rmatrix): integer R, then m n Re(x) Im(x)
+    Re(y) Im(y) Re(z) Im(z), m (home-cell orbital) fastest; r is spin diagonal (same X in
+    both spin blocks, up-down blocks zero)"""
+    no = next(iter(X.values())).shape[0]
+    zero = np.zeros(3)
+    with open(path, "w") as f:
+        f.write(f"openmx2wtb.py: <m,0|r|n,R> (Angstrom) of the OpenMX basis of {source}\n")
+        f.write(f"{nspin * no}\n{len(X)}\n")
+        for (r1, r2, r3), Xr in X.items():
+            for s in range(nspin):
+                for n_ in range(no):
+                    for s2 in range(nspin):
+                        for m in range(no):
+                            x = Xr[m, n_] if s2 == s else zero
+                            f.write("%5d%5d%5d%5d%5d" % (r1, r2, r3, s2 * no + m + 1, s * no + n_ + 1)
+                                    + "".join("%16.10f%16.10f" % (v, 0.0) for v in x) + "\n")
+
+
+# ------------------------------------------------------------------ form factors
+# --formfactor: form factors of the OpenMX basis, copied verbatim from the
+# confined-orbital part of wtb_formfactor.py (as in siesta2wtb.py and
+# yaehmop2wtb.py; if the algorithm changes there, change it here too)
+#
+#   F_mn(R; Q) = <m,0| exp(iQ.r) |n,R> = int phi_m(r)^* exp(iQ.r) phi_n(r - R) d^3r,
+#
+# r measured from the origin of the lattice (the frame of basis_set-*), so that
+# the Bloch states have the exact pair densities
+# <c k|exp(iQ.r)|c' k'> = sum_mn c_m(k)^* c'_n(k') sum_R exp(ik'.R) F_mn(R; Q),
+# Q = k - k' + G (F_mn(R; 0) is the overlap S_mn(R)). Two sets of Q: the direct
+# term, every vector of the BSE mesh (--mesh) as its shortest images q - G (as
+# bse_q_images of WanTiBEXOS), and the exchange term, the G != 0 with
+# hbar^2 G^2/2m <= --ff-ecut. Sums over a real-space grid aligned with the
+# lattice vectors (--ff-spacing), over the intersection of the spheres of the
+# two atoms (the radial functions of the .pao files vanish beyond
+# radial.cutoff.pao).
+#
+# File <name>-<TYPE>_ff.bin, little-endian stream (Fortran access='stream'):
+#   character(8) 'WTBFF001'; integer(4) norb, nR, nQ, ndir, nexc, mesh(3);
+#   real(8) ecut (eV); real(8) lat(3,3) (lat(:,i) = a_i, A); real(8)
+#   tau(3,norb) orbital centres (A); integer(4) R(3,nR) (units of a_i); real(8)
+#   Qc(3,nQ) (units of b_i: the ndir direct ones, then the nexc exchange ones);
+#   complex(4) F(norb,norb,nR,nQ), F(m,n,iR,iQ) = <m,0|exp(iQ.r)|n,R>
+
+FF_MAGIC = b"WTBFF001"
+FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
+HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
+TOL_IMG = 1.0e-4                  # bse_q_images
+
+
+def recip(lat):
+    """rows b_i with a_i.b_j = 2 pi delta_ij"""
+    return 2.0 * np.pi * np.linalg.inv(np.asarray(lat, dtype=float)).T
+
+
+def direct_q(lat, mesh):
+    """crystal coordinates of the shortest images q - G of every vector q of
+    the mesh, all images of equal length (the choice of bse_q_images)"""
+    B = recip(lat)
+    mesh = np.asarray(mesh, dtype=int)
+    cand = np.array([(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)], float)
+    out = []
+    for idx in np.ndindex(*mesh):
+        d = np.array(idx, float) / mesh
+        g = np.rint(d) + cand
+        qc = d[None, :] - g
+        ql = np.linalg.norm(qc @ B, axis=1)
+        out.extend(qc[ql <= ql.min() * (1.0 + TOL_IMG) + 1.0e-6])
+    return np.array(out)
+
+
+def exchange_g(lat, ecut):
+    """crystal coordinates (integers) of the G != 0 with hbar^2 G^2/2m <= ecut,
+    by length"""
+    if ecut <= 0:
+        return np.zeros((0, 3))
+    B = recip(lat)
+    gmax = np.sqrt(ecut / HB2M2)
+    n = [int(np.ceil(gmax / np.linalg.norm(b))) + 1 for b in B]
+    h = np.array(np.meshgrid(*[np.arange(-m, m + 1) for m in n], indexing="ij")).reshape(3, -1).T
+    g2 = np.sum((h @ B) ** 2, axis=1)
+    keep = (g2 > 1e-12) & (HB2M2 * g2 <= ecut * (1 + 1e-12))
+    h, g2 = h[keep], g2[keep]
+    return h[np.lexsort((h[:, 2], h[:, 1], h[:, 0], np.round(g2, 9)))].astype(float)
+
+
+def lattice_vectors(lat, tau, radius, periodic=(True, True, True)):
+    """R (units of a_i) for which some pair of orbitals m (cell 0), n (cell R)
+    is closer than radius_m + radius_n, by length"""
+    lat = np.asarray(lat, float)
+    tau = np.asarray(tau, float)
+    radius = np.asarray(radius, float)
+    reach = 2.0 * radius.max() + (np.linalg.norm(np.ptp(tau, axis=0)) if len(tau) > 1 else 0.0)
+    # a box of lattice vectors large enough for that reach
+    recl = np.linalg.norm(recip(lat), axis=1) / (2.0 * np.pi)       # 1/(plane spacing)
+    nmax = [int(np.ceil(reach * recl[i])) + 1 if periodic[i] else 0 for i in range(3)]
+    R = np.array(np.meshgrid(*[np.arange(-m, m + 1) for m in nmax], indexing="ij")).reshape(3, -1).T
+    # per species-free test: the shortest orbital distance for each R
+    d = (R @ lat)[:, None, None, :] + tau[None, None, :, :] - tau[None, :, None, :]
+    ok = (np.linalg.norm(d, axis=-1) < radius[None, :, None] + radius[None, None, :]).any(axis=(1, 2))
+    R = R[ok]
+    return R[np.lexsort((R[:, 2], R[:, 1], R[:, 0], np.abs(R).sum(axis=1)))]
+
+
+def ff_file_size(norb, nR, nQ):
+    header = 8 + 8 * 4 + 8 + 9 * 8 + 3 * 8 * norb + 3 * 4 * nR + 3 * 8 * nQ
+    return header + 8 * norb * norb * nR * nQ
+
+
+def confirm_size(path, norb, nR, nQ, yes, ndir=None, nexc=None, hint=""):
+    """print the size the form-factor file will have; above FF_LIMIT ask (or stop)"""
+    size = ff_file_size(norb, nR, nQ)
+    parts = "" if ndir is None else " ({} direct, {} exchange)".format(ndir, nexc)
+    print("form factors: {} will take {:.3f} GB: {} orbitals, {} lattice vectors, {} Q vectors{}".format(
+        path, size / 1e9, norb, nR, nQ, parts), flush=True)
+    if size <= FF_LIMIT or yes:
+        return True
+    msg = "{} would take {:.2f} GB, more than 1 GB".format(path, size / 1e9)
+    if sys.stdin is not None and sys.stdin.isatty():
+        ans = input(msg + ". Write it? [y/N] ")
+        if ans.strip().lower() in ("y", "yes"):
+            return True
+        raise SystemExit("stopped before computing the form factors")
+    raise SystemExit(msg + "; run again with --yes to write it anyway (or reduce --mesh or --ff-ecut"
+                     + hint + ")")
+
+
+class FFWriter:
+    """the form-factor file: header, then F on a memory map filled pair by pair"""
+
+    def __init__(self, path, lat, tau, R, Qc, ndir, mesh, ecut):
+        norb, nR, nQ = len(tau), len(R), len(Qc)
+        self.shape = (nQ, nR, norb, norb)            # C order: m fastest = F(m,n,iR,iQ)
+        with open(path, "wb") as f:
+            f.write(FF_MAGIC)
+            np.array([norb, nR, nQ, ndir, nQ - ndir, *mesh], dtype="<i4").tofile(f)
+            np.array([ecut], dtype="<f8").tofile(f)
+            np.asarray(lat, dtype="<f8").tofile(f)
+            np.asarray(tau, dtype="<f8").tofile(f)
+            np.asarray(R, dtype="<i4").tofile(f)
+            np.asarray(Qc, dtype="<f8").tofile(f)
+            self.offset = f.tell()
+            f.truncate(self.offset + 8 * int(np.prod(self.shape)))
+        self.F = np.memmap(path, dtype="<c8", mode="r+", offset=self.offset, shape=self.shape)
+
+    def close(self):
+        self.F.flush()
+        del self.F
+
+
+def read_ff(path):
+    """the arrays of a form-factor file; F as a read-only memory map (nQ, nR, n, m)"""
+    with open(path, "rb") as f:
+        if f.read(8) != FF_MAGIC:
+            raise ValueError("{} is not a WanTiBEXOS form-factor file".format(path))
+        norb, nR, nQ, ndir, nexc, m1, m2, m3 = np.fromfile(f, dtype="<i4", count=8)
+        ecut = float(np.fromfile(f, dtype="<f8", count=1)[0])
+        lat = np.fromfile(f, dtype="<f8", count=9).reshape(3, 3)
+        tau = np.fromfile(f, dtype="<f8", count=3 * norb).reshape(norb, 3)
+        R = np.fromfile(f, dtype="<i4", count=3 * nR).reshape(nR, 3)
+        Qc = np.fromfile(f, dtype="<f8", count=3 * nQ).reshape(nQ, 3)
+        off = f.tell()
+    F = np.memmap(path, dtype="<c8", mode="r", offset=off, shape=(nQ, nR, norb, norb))
+    return {"lat": lat, "tau": tau, "R": R, "Qc": Qc, "ndir": int(ndir), "nexc": int(nexc),
+            "mesh": (int(m1), int(m2), int(m3)), "ecut": ecut, "F": F}
+
+
+class Grid:
+    """real-space grid of M_i points along each lattice vector a_i"""
+
+    def __init__(self, lat, M):
+        self.lat = np.asarray(lat, float)
+        self.M = np.asarray(M, dtype=int)
+        self.dV = abs(np.linalg.det(self.lat)) / float(np.prod(self.M))
+
+    @classmethod
+    def with_spacing(cls, lat, spacing, minimum=(1, 1, 1)):
+        lat = np.asarray(lat, float)
+        M = [max(int(np.ceil(np.linalg.norm(a) / spacing)), m) for a, m in zip(lat, minimum)]
+        return cls(lat, M)
+
+    def box(self, centre, radius):
+        """the index box (lo, shape) of grid points of the sphere around centre"""
+        B = recip(self.lat) / (2.0 * np.pi)                   # frac = r @ B.T
+        fc = np.asarray(centre, float) @ B.T
+        half = radius * np.linalg.norm(B, axis=1)             # half-width in fractions of a_i
+        lo = np.floor((fc - half) * self.M).astype(int)
+        hi = np.ceil((fc + half) * self.M).astype(int) + 1
+        return lo, hi - lo
+
+    def points(self, lo, shape):
+        """Cartesian points of the box, shape (L1, L2, L3, 3)"""
+        f = [(lo[i] + np.arange(shape[i])) / self.M[i] for i in range(3)]
+        F = np.stack(np.meshgrid(*f, indexing="ij"), axis=-1)
+        return F @ self.lat
+
+
+class Transform:
+    """sum_x rho(x) exp(2 pi i Qc.x) dV on the grid, for one set of Q, by one-
+    dimensional sums in x3, x2 and x1 (x = n/M, crystal coordinates)"""
+
+    def __init__(self, grid, Qc):
+        self.g = grid
+        self.Qc = np.asarray(Qc, float)
+        self.u3, self.i3 = np.unique(np.round(self.Qc[:, 2], 12), return_inverse=True)
+        self.u2, self.i2 = np.unique(np.round(self.Qc[:, 1], 12), return_inverse=True)
+
+    def __call__(self, rho, lo):
+        """rho (P, L1, L2, L3) on the box at grid index lo -> (P, nQ)"""
+        if len(self.Qc) == 0:
+            return np.zeros((rho.shape[0], 0), complex)
+        M = self.g.M
+        L = rho.shape[1:]
+        x = [(lo[i] + np.arange(L[i])) / M[i] for i in range(3)]
+        E3 = np.exp(2j * np.pi * np.outer(x[2], self.u3))
+        T = np.tensordot(rho, E3, axes=([3], [0]))                       # (P, L1, L2, n3)
+        E2 = np.exp(2j * np.pi * np.outer(x[1], self.u2))
+        V = np.einsum("pabc,bd->padc", T, E2, optimize=True)             # (P, L1, n2, n3)
+        E1 = np.exp(2j * np.pi * np.outer(x[0], self.Qc[:, 0]))          # (L1, nQ)
+        return np.einsum("paq,aq->pq", V[:, :, self.i2, self.i3], E1, optimize=True) * self.g.dV
+
+
+class Group:
+    """the orbitals of one atom: centre, radius (the largest cutoff) and their
+    values (n, L1, L2, L3) on the grid box at index lo, zero outside it"""
+
+    def __init__(self, index, centre, radius, lo, values):
+        self.index = list(index)
+        self.centre = np.asarray(centre, float)
+        self.radius = float(radius)
+        self.lo = np.asarray(lo, dtype=int)
+        self.values = values
+
+
+def compute(writer, grid, groups, R, Qsets, offsets=(0,)):
+    """F for every pair of atoms (m in A at cell 0, n in B at cell R) into the
+    writer's map, integrated over the intersection of their boxes; Qsets:
+    [(Qc block, first column)] covering the file's Q list; offsets: the same F
+    is written at orbital indices + each offset (the spin blocks of a
+    spin-diagonal basis)"""
+    lat = grid.lat
+    trans = [(Transform(grid, q), c0) for q, c0 in Qsets]
+    Rc = np.asarray(R) @ lat
+    npair = 0
+    for iR, (Ri, rc) in enumerate(zip(R, Rc)):
+        shift = np.asarray(Ri) * grid.M
+        for A in groups:
+            for Bg in groups:
+                if np.linalg.norm(Bg.centre + rc - A.centre) >= A.radius + Bg.radius:
+                    continue
+                loB = Bg.lo + shift
+                lo = np.maximum(A.lo, loB)
+                hi = np.minimum(A.lo + np.array(A.values.shape[1:]), loB + np.array(Bg.values.shape[1:]))
+                if np.any(hi <= lo):
+                    continue
+                sa = tuple(slice(lo[i] - A.lo[i], hi[i] - A.lo[i]) for i in range(3))
+                sb = tuple(slice(lo[i] - loB[i], hi[i] - loB[i]) for i in range(3))
+                wA, wB = A.values[(slice(None),) + sa], Bg.values[(slice(None),) + sb]
+                for ia, m in enumerate(A.index):
+                    rho = np.conj(wA[ia])[None] * wB                                  # (nB, box)
+                    for tr, c0 in trans:
+                        f = tr(rho, lo).T.astype(np.complex64)                        # (nq, nB)
+                        for off in offsets:
+                            writer.F[c0:c0 + f.shape[0], iR, [j + off for j in Bg.index], m + off] = f
+                npair += 1
+    return npair
+
+
+def read_pao(path):
+    """(r in bohr, {l: radial functions (mul, nr)}, cutoff in bohr) of an OpenMX .pao file:
+    the blocks <pseudo.atomic.orbitals.L=l, columns ln r, r, R_l,0(r), R_l,1(r), ..."""
+    text = Path(path).read_text()
+    rad, r = {}, None
+    for m in re.finditer(r"<pseudo\.atomic\.orbitals\.L=(\d+)\s*\n(.*?)pseudo\.atomic\.orbitals\.L=\1>",
+                         text, re.S):
+        d = np.array([l.split() for l in m.group(2).strip().splitlines()], float)
+        r = d[:, 1]
+        rad[int(m.group(1))] = d[:, 2:].T
+    if not rad:
+        raise SystemExit(f"{path}: no pseudo.atomic.orbitals blocks")
+    c = re.search(r"^\s*radial\.cutoff\.pao\s+(\S+)", text, re.M)
+    nz = max(np.nonzero(np.abs(f).max(axis=0) > 0)[0][-1] for f in rad.values())
+    rc = float(c.group(1)) if c else float(r[min(nz + 1, len(r) - 1)])
+    return r, rad, rc
+
+
+def ylm_openmx(l, u):
+    """OpenMX's real harmonics AF[l][M] (Get_Orbitals.c) at the unit vectors u (n, 3): (2l+1, n)"""
+    x, y, z = u[:, 0], u[:, 1], u[:, 2]
+    if l == 0:
+        return np.full((1, len(x)), 0.282094791773878)
+    if l == 1:
+        return 0.48860251190292 * np.array([x, y, z])
+    if l == 2:
+        return np.array([0.94617469575756 * z * z - 0.31539156525252, 0.54627421529604 * (x * x - y * y),
+                         1.09254843059208 * x * y, 1.09254843059208 * x * z, 1.09254843059208 * y * z])
+    if l == 3:
+        return np.array([0.373176332590116 * (5 * z ** 3 - 3 * z), 0.457045799464466 * x * (5 * z * z - 1),
+                         0.457045799464466 * y * (5 * z * z - 1), 1.44530572132028 * z * (x * x - y * y),
+                         2.89061144264055 * x * y * z, 0.590043589926644 * x * (x * x - 3 * y * y),
+                         0.590043589926644 * y * (3 * x * x - y * y)])
+    raise SystemExit(f"--formfactor: l = {l} shells are not supported")
+
+
+class Species:
+    """the basis orbitals of one species (Angstrom units): radial functions of its .pao
+    (the first mul of each l, as OpenMX takes them) times OpenMX's real harmonics"""
+
+    def __init__(self, pao, shells):
+        from scipy.interpolate import CubicSpline
+        r, rad, rc = read_pao(pao)
+        self.rc = rc * BOHR
+        self.r0 = r[0] * BOHR
+        self.parts = []                                   # (l, spline of R_l(r) in A^-3/2)
+        for l, mul in sorted(shells):
+            if l not in rad or mul > len(rad[l]):
+                raise SystemExit(f"{pao}: no {mul} radial functions for l = {l}")
+            for k in range(mul):
+                self.parts.append((l, CubicSpline(r * BOHR, rad[l][k] * BOHR ** -1.5)))
+        self.norb = sum(2 * l + 1 for l, _ in self.parts)
+
+    def values(self, v):
+        """the orbitals at the points v (n, 3) relative to the atom: (norb, n)"""
+        d = np.linalg.norm(v, axis=1)
+        u = v / np.maximum(d, 1e-12)[:, None]
+        rr = np.clip(d, self.r0, None)
+        out = []
+        for l, sp in self.parts:
+            R = np.where(d <= self.rc, sp(rr), 0.0)
+            if l > 0:
+                R = np.where(d < self.r0, 0.0, R)        # RadialF: below the first point, 0 for l > 0
+            out.append(R[None, :] * ylm_openmx(l, u))
+        return np.concatenate(out)
+
+
+def species_basis(sc, pao_dir):
+    """the Species of each atom, from the input file in the .scfout and the .pao files in
+    pao_dir (default: DATA.PATH of the input + /PAO, relative to the .scfout, else
+    $OPENMX_DATA/PAO)"""
+    import os
+    text = sc["input"]
+    spec = re.search(r"<\s*Definition\.of\.Atomic\.Species(.*?)Definition\.of\.Atomic\.Species\s*>", text, re.S | re.I)
+    atoms = re.search(r"<\s*Atoms\.SpeciesAndCoordinates\b(.*?)Atoms\.SpeciesAndCoordinates\s*>", text, re.S | re.I)
+    if not spec or not atoms:
+        raise SystemExit("--formfactor: no species or atoms block in the input file of the .scfout")
+    if pao_dir is None:
+        m = re.search(r"^\s*DATA\.PATH\s+(\S+)", text, re.M | re.I)
+        cands = [Path(sc["dir"]) / (m.group(1) if m else "../DFT_DATA19") / "PAO"]
+        if os.environ.get("OPENMX_DATA"):
+            cands.append(Path(os.environ["OPENMX_DATA"]) / "PAO")
+        pao_dir = next((c for c in cands if c.is_dir()), None)
+        if pao_dir is None:
+            raise SystemExit("--formfactor: PAO folder not found (" + ", ".join(map(str, cands))
+                             + "); give --pao-dir")
+    out = {}
+    for l in spec.group(1).splitlines():
+        p = l.split("#")[0].split()
+        if len(p) < 2:
+            continue
+        name, sh = p[1].split("-")[0], re.search(r"-((?:[spdfg]\d+)+)$", p[1])
+        if not sh:
+            raise SystemExit(f"--formfactor: basis '{p[1]}' not understood")
+        shells = [(SHELL_L[c], int(n)) for c, n in re.findall(r"([spdfg])(\d+)", sh.group(1))]
+        out[p[0]] = Species(Path(pao_dir) / (name + ".pao"), shells)
+    sites = []
+    for ia, l in enumerate(l for l in atoms.group(1).splitlines() if l.split("#")[0].strip()):
+        lab = l.split()[1]
+        if out[lab].norb != sc["tno"][ia]:
+            raise SystemExit(f"--formfactor: atom {ia + 1} ({lab}) has {out[lab].norb} orbitals in its "
+                             f".pao basis, {sc['tno'][ia]} in the .scfout (orbital optimization is not "
+                             "supported)")
+        sites.append(out[lab])
+    return sites, pao_dir
+
+
+def formfactor_file(path, sc, sites, cells, kind, mesh, ecut, spacing, yes):
+    """Writes <name>-<TYPE>_ff.bin (see the comment above FF_MAGIC), the same F on both spin
+    blocks for SP and SOC. Returns the grid and the largest |F(R; 0) - S(OpenMX)| over the
+    R of both."""
+    nspin = 1 if kind == "NP" else 2
+    tno = sc["tno"]
+    first = np.concatenate([[0], np.cumsum(tno)])
+    no = int(first[-1])
+    cell = sc["cell"] * BOHR
+    xyz = sc["xyz"] * BOHR
+    tau = np.repeat(xyz, tno, axis=0)
+    rad = np.repeat([s.rc for s in sites], tno)
+    R = lattice_vectors(cell, tau, rad)
+    Qd, Qe = direct_q(cell, mesh), exchange_g(cell, ecut)
+    confirm_size(path, nspin * no, len(R), len(Qd) + len(Qe), yes, len(Qd), len(Qe))
+    grid = Grid.with_spacing(cell, spacing)
+    groups = []
+    for ia, (A, site) in enumerate(zip(xyz, sites)):
+        lo, shape = grid.box(A, site.rc)
+        pts = grid.points(lo, shape).reshape(-1, 3) - A
+        vals = site.values(pts).astype(np.float32).reshape((site.norb,) + tuple(shape))
+        groups.append(Group(range(first[ia], first[ia + 1]), A, site.rc, lo, vals))
+    writer = FFWriter(path, cell, np.vstack([tau] * nspin), R, np.vstack([Qd, Qe]), len(Qd), mesh, ecut)
+    compute(writer, grid, groups, R, [(Qd, 0), (Qe, len(Qd))], offsets=[s * no for s in range(nspin)])
+    writer.close()
+    # F(R; Q = 0) is the overlap: against OpenMX's S(R) on the R of both
+    ff = read_ff(path)
+    iq0 = int(np.argmin(np.abs(Qd).sum(axis=1)))
+    dS = 0.0
+    for iR, Rv in enumerate(R):
+        c = cells.get(tuple(int(x) for x in Rv))
+        if c is not None:
+            dS = max(dS, float(np.abs(np.asarray(ff["F"][iq0, iR]).T - c[1]).max()))
+    return grid, dS
+
+
+# ------------------------------------------------------------------ input file
+def basis_labels(sc):
+    """[(species, xyz in A, l, m)] per orbital from the input file in the .scfout,
+    or (None, why) when they cannot be named"""
+    text = sc["input"]
+    if not text:
+        return None, "no input file in the .scfout"
+
+    def block(name):
+        m = re.search(r"<\s*" + re.escape(name) + r"\b(.*?)" + re.escape(name) + r"\s*>", text, re.S | re.I)
+        if not m:
+            return None
+        return [l.split("#")[0].split() for l in m.group(1).splitlines() if l.split("#")[0].strip()]
+
+    spec = block("Definition.of.Atomic.Species")
+    atoms = block("Atoms.SpeciesAndCoordinates")
+    if not spec or not atoms:
+        return None, "no species or atoms block in the input file"
+    shells = {}
+    for p in spec:
+        lab, basis = p[0], p[1]
+        m = re.search(r"-((?:[spdfg]\d+)+)$", basis)
+        if not m:
+            return None, f"basis '{basis}' of species {lab} not understood"
+        shells[lab] = [(SHELL_L[c], int(n)) for c, n in re.findall(r"([spdfg])(\d+)", m.group(1))]
+    if len(atoms) != sc["natom"]:
+        return None, f"{len(atoms)} atoms in the input file, {sc['natom']} in the .scfout"
+    labels = []
+    for ia, p in enumerate(atoms):
+        lab = p[1]
+        if lab not in shells:
+            return None, f"species {lab} of atom {ia + 1} not defined"
+        orbs = []
+        for l, mul in sorted(shells[lab]):
+            if l not in OPENMX_LM:
+                return None, f"species {lab} has an l = {l} shell (not named)"
+            orbs += [(l, m) for _ in range(mul) for m in OPENMX_LM[l]]
+        if len(orbs) != sc["tno"][ia]:
+            return None, (f"atom {ia + 1} ({lab}): {len(orbs)} orbitals in the basis string, "
+                          f"{sc['tno'][ia]} in the .scfout (orbital optimization?)")
+        pos = sc["xyz"][ia] * BOHR
+        labels += [(lab, pos, l, m) for l, m in orbs]
+    return labels, ""
+
+
+# ------------------------------------------------------------------ output
+def write_tb(path, kind, cell, cells):
+    """the layout of siesta2wtb.py --format text: the row index runs fastest,
+    as hamiltonian_nort_input_read of wtb.x reads it (it skips the i j columns)"""
+    nb = next(iter(cells.values()))[0].shape[0]
+    with open(path, "w") as f:
+        f.write(f"{kind}\n{0.0:.12e}\n{0.0:.12e}\n")
+        for v in cell:
+            f.write(f"{v[0]:.12e}  {v[1]:.12e}  {v[2]:.12e}\n")
+        f.write(f"{nb}\n{len(cells)}\n#rcell x   rcell y   rcell z   i   j   ReH   ImH   S\n")
+        for R, (H, S) in cells.items():
+            r = np.array(R) @ cell
+            pre = f"{r[0]:.12e}   {r[1]:.12e}   {r[2]:.12e}   "
+            for j in range(nb):
+                for i in range(nb):
+                    f.write(f"{pre}{i + 1}   {j + 1}   {H[i, j].real:.12e}   {H[i, j].imag:.12e}   "
+                            f"{S[i, j]:.12e}\n")
+
+
+def write_basis(path, labels, spins):
+    with open(path, "w") as f:
+        f.write("#bindex aspecie ax ay az l m spin orbital\n")
+        b = 0
+        for spin in spins:
+            for lab, p, l, m in labels:
+                b += 1
+                f.write(f"{b}   {lab}   {p[0]:.8f}   {p[1]:.8f}   {p[2]:.8f}   {l}   {m}   {spin}   "
+                        f"{orbital_name(l, m)}\n")
+
+
+# ------------------------------------------------------------------ main
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("scfout", help="the .scfout of the run (HS.fileout on)")
+    ap.add_argument("-o", "--outdir", default=".", help="output folder [.]")
+    ap.add_argument("--name", default="openmx", help="prefix of the TB file [openmx]")
+    ap.add_argument("--efermi", type=float, default=None,
+                    help="energy zero in eV [the chemical potential of the run]")
+    ap.add_argument("--rmatrix", action="store_true",
+                    help="also write <name>-<TYPE>_r.dat, the position matrix of the basis (BSE_CENTER_FILE)")
+    ap.add_argument("--formfactor", action="store_true",
+                    help="also write <name>-<TYPE>_ff.bin, the form factors <m,0|exp(iQ.r)|n,R> (BSE_FF_FILE)")
+    ap.add_argument("--mesh", type=int, nargs=3, default=None, metavar=("NGX", "NGY", "NGZ"),
+                    help="--formfactor: the k-point mesh of the BSE (required)")
+    ap.add_argument("--ff-ecut", type=float, default=100.0,
+                    help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV [100]")
+    ap.add_argument("--ff-spacing", type=float, default=0.15,
+                    help="--formfactor: real-space grid spacing, A [0.15]")
+    ap.add_argument("--pao-dir", default=None,
+                    help="--formfactor: folder of the .pao files [DATA.PATH of the input + /PAO, "
+                         "else $OPENMX_DATA/PAO]")
+    ap.add_argument("--yes", action="store_true",
+                    help="--formfactor: write the file even when it exceeds 1 GB")
+    a = ap.parse_args()
+    if a.formfactor and a.mesh is None:
+        ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")
+
+    sc = read_scfout(a.scfout)
+    outdir = Path(a.outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    kind = {0: "NP", 1: "SP", 3: "SOC"}[sc["spinp"]]
+    no = int(sc["tno"].sum())
+    e0 = sc["chemp"] if a.efermi is None else a.efermi / HARTREE
+    why = "chemical potential of the run" if a.efermi is None else "--efermi"
+    cell = sc["cell"] * BOHR
+    cells = real_space(sc, e0)
+    print(f"{a.scfout}: {kind}, {sc['natom']} atoms, {no} orbitals{' x 2 spins' if kind != 'NP' else ''}, "
+          f"{len(cells)} R vectors; E0 = {e0 * HARTREE:.6f} eV ({why}); file holds H - E0 S")
+    tb = outdir / f"{a.name}-{kind}.dat"
+    write_tb(tb, kind, cell, cells)
+    print(f"written: {tb} (PARAMS_FILE, DFT= S)")
+    labels, why = basis_labels(sc)
+    bfile = outdir / f"basis_set-{kind}"
+    if labels is None:
+        print(f"WARNING: {bfile} not written: {why}", file=sys.stderr)
+    else:
+        write_basis(bfile, labels, (0,) if kind == "NP" else (1, -1))
+        print(f"written: {bfile}")
+    if a.rmatrix:
+        X = position_matrix(sc)
+        X = {R: X[R] for R in cells}                 # the R of the TB file, in its order
+        trans, diag = check_position_matrix(X, sc)
+        rfile = outdir / f"{a.name}-{kind}_r.dat"
+        write_rmatrix(rfile, X, 1 if kind == "NP" else 2, Path(a.scfout).name)
+        print(f"written: {rfile} (BSE_CENTER_FILE); max |X_ij(R) - X_ji(-R) - R S_ij(R)| = {trans:.1e} A, "
+              f"max |<i|r|i> - tau_i| = {diag:.1e} A")
+    if a.formfactor:
+        sites, pao_dir = species_basis(sc, a.pao_dir)
+        ffile = outdir / f"{a.name}-{kind}_ff.bin"
+        grid, dS = formfactor_file(ffile, sc, sites, cells, kind, a.mesh, a.ff_ecut, a.ff_spacing, a.yes)
+        print(f"written: {ffile} (BSE_FF_FILE; grid {grid.M[0]}x{grid.M[1]}x{grid.M[2]} per cell); "
+              f"radial functions from {pao_dir}; max |F(R;0) - S(OpenMX)| = {dS:.1e}")
+
+
+if __name__ == "__main__":
+    main()

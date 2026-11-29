@@ -1,0 +1,970 @@
+#Version
+__version__ = "1.2.0"
+
+# Import Library
+
+import numpy as np
+import os
+import re
+from glob import glob
+from itertools import product
+from tabulate import tabulate
+import argparse
+
+def print_header():
+    print(fr"""
+====================================================================
+      WANTIBEXOS TOOLS  |  MODULE: fhi2wtb
+--------------------------------------------------------------------
+   ↪ Version     : {__version__}
+   ↪ Purpose     : Convert FHI-aims outputs into real-space H(R)
+                   and prepare data for tight-binding models.
+--------------------------------------------------------------------
+   ->  Ready to Fourier your way through the Brillouin zone?
+   ->  Let’s discretize, transform, and export like pros.
+====================================================================
+""")
+
+def print_footer():
+    print(r"""
+====================================================================
+   ✅  fhi2wtb completed all tasks successfully
+--------------------------------------------------------------------
+   ->   Output file: fhi_tb.ham
+   ->   Use this in Wantibexos code.
+--------------------------------------------------------------------
+       Thanks for using Wantibexos Tools!
+       Stay symmetric. Stay localized.
+====================================================================
+""")
+
+def print_footer_kp():
+    print(r"""
+====================================================================
+--------------------------------------------------------------------
+   ->   Output file: k-points_for_FHI.dat
+   ->   Use k-points in control.in in FHI code.
+   ->   Active the flags in FHI:
+            output hamiltonian_matrix
+            output overlap_matrix
+--------------------------------------------------------------------
+       Thanks for using Wantibexos Tools!
+       Stay symmetric. Stay localized.
+====================================================================
+""")
+
+
+
+
+def write_fhi_static_kpoints(kpoints_reduced,mesh_k,filename="k-points_for_FHI.dat"):
+    with open(filename, 'w') as f:
+        f.write("# Monkhorst-Pack grid as individual k-points for FHI-aims\n")
+        f.write("# Each path is a single k-point (start == end), no interpolation\n\n")
+        f.write(f"Mesh_k: {mesh_k[0]}  {mesh_k[1]}  {mesh_k[2]}\n\n")
+        f.write("Kpoint_fractional:\n")
+        for k in kpoints_reduced:
+            f.write(
+                f"output band  {k[0]: .8f} {k[1]: .8f} {k[2]: .8f}   {k[0]: .8f} {k[1]: .8f} {k[2]: .8f}   2\n")
+        f.write("End_Kpoint_fractional\n\n")
+        f.write("!!!!!!!! Remember!!!!!!!!!\n")
+        f.write("1- Copy and paste the points in control.in in FHI-aims\n")        
+        f.write("2- Active the flags: \n    output hamiltonian_matrix\n    output overlap_matrix\n")
+        f.write("!!!!!!!!!!!!!!!!!!!!!!!!!!\n\n")
+        f.write("# End of file")
+
+
+
+def read_lattice_vectors_from_geometry(filename="geometry.in"):
+    """
+    Read lattice vectors a1, a2, a3 from FHI-aims geometry.in file.
+
+    Returns:
+        a1, a2, a3: numpy arrays (shape = (3,))
+    """
+    lattice_vectors = []
+    with open(filename, 'r') as f:
+        for line in f:
+            if line.strip().startswith('lattice_vector'):
+                parts = line.strip().split()
+                if len(parts) != 4:
+                    raise ValueError(f"Invalid lattice_vector line: {line}")
+                vec = [float(x) for x in parts[1:]]
+                lattice_vectors.append(vec)
+    if len(lattice_vectors) != 3:
+        raise ValueError("Expected exactly 3 lattice_vector entries in geometry.in")
+    a1, a2, a3 = map(np.array, lattice_vectors)
+    return a1, a2, a3
+
+def generate_monkhorst_pack_grid(nk,shift=False):
+    """
+    Create the Monkhorst-Pack a grid for k.
+    """
+    #verify if nk is odd
+    k_mesh=[]
+    icont=1
+    for n in nk:
+        if n % 2 == 0:
+            k_mesh.append(n+1)
+            print(f"\n[INFO] Adjust N{icont} to correct grid in Fourier Transform.")
+            icont=icont+1
+        else:
+            k_mesh.append(n)
+    if icont!= 1:
+        print(f"\n[INFO] New grid: {k_mesh}\n")
+    mesh = []
+    for n in k_mesh:
+        if shift==False:
+            ks = (np.arange(n) + 0.5) / n - 0.5
+        else:
+            ks = np.arange(n) / n - 0.5
+        mesh.append(ks)
+    grid = np.meshgrid(*mesh, indexing='ij')
+    h = np.stack([g.ravel() for g in grid], axis=-1)
+    return h,k_mesh
+
+def generate_R_vectors(nk, a1, a2, a3):
+    """
+    Generate the symmetric vectors R reduced Li and cartesianas R = L1*a1 + L2*a2 + L3*a3.
+    """
+    freq_lists = [np.fft.fftfreq(n, d=1) * n for n in nk]
+    freq_lists = [freq.astype(int) for freq in freq_lists]
+    R_red = list(product(*freq_lists))
+    R_cart = [L[0]*a1 + L[1]*a2 + L[2]*a3 for L in R_red]
+    return R_red, R_cart
+
+def check_R_symmetry(R_list,k_list):
+    R_set = {tuple(np.round(R, 8)) for R in R_list}
+    for R in R_list:
+        neg_R = tuple(np.round(-R, 8))
+        if neg_R not in R_set:
+            print(f"\n[FAIL] R = {R} does not have a corresponding -R!")
+            return False
+    print("\n[OK] All R vectors are symmetric with respect to the origin.")
+    
+    k_set = {tuple(np.round(k, 8)) for k in k_list}
+    for k in k_list:
+        neg_k = tuple(np.round(-k, 8))
+        if neg_k not in k_set:
+            print(f"\n[FAIL] k = {k} does not have a corresponding -k!")
+            return False
+    print("\n[OK] All R vectors are symmetric with respect to the origin.")
+    return
+
+def print_correspondence(kpoints_red, R_red, R_cart):
+    """
+    Sort and Print the R and correspondente k point
+    """
+    R_norm = [np.linalg.norm(R) for R in R_cart]
+    data = list(zip(R_norm, R_red, kpoints_red))
+    data.sort()
+    print("\nIndex |   R (int)    |   |R|  ||     k (reduced)")
+    print("-------------------------------------------------------------")
+    for i, (rnorm, R, k) in enumerate(data):
+        R_str = f"({R[0]:2d}, {R[1]:2d}, {R[2]:2d})"
+        k_str = f"({k[0]: .6f}, {k[1]: .6f}, {k[2]: .6f})"
+        print(f"{i:5d} | {R_str} | {rnorm:6.3f} || {k_str}")
+    print(f"\nTotal points: {len(kpoints_red)}")
+    return
+
+def positons_define(directory,k_grid,shift=False):
+    """
+    calculate the Li and R from discretization of the k grid N1xN2xN3: 
+    Li=Ni/2 --> even  Li=(Ni-1)/2 --> impar and R=L1xa1+L2xa2+L3xa3
+    Returns:
+       L1,L2,L3: numpy arrays (shape=3) and R1,R2, R3: numpy array (shape=3)
+    """
+    print(f"\n[INFO] Generating Monkhorst-Pack and R-points for nk = {k_grid}")
+    
+    a1,a2,a3=read_lattice_vectors_from_geometry(filename=directory+"/geometry.in")
+    # Gerar malha k em coordenadas reduzidas
+    kpoints_red,k_grid = generate_monkhorst_pack_grid(k_grid,shift)
+    # Gerar malha R correspondente
+    R_red, R_cart = generate_R_vectors(k_grid, a1, a2, a3)
+
+    # Verificar correspondência 1-1
+    if len(kpoints_red) != len(R_red):
+        raise ValueError(f"[FAIL] k and R numbers don't have correspondence dim(k)={len(kpoints_red)} and dim(R)={len(R_red)}!")
+    # Imprimir
+    print_correspondence(kpoints_red, R_red, R_cart)
+    check_R_symmetry(np.array(R_red),np.array(kpoints_red))
+    return R_cart,R_red,k_grid
+
+
+
+
+def reciprocal_lattice_from_direct():
+    """
+    Return the reciprocal lattice from direct lattice
+    """
+    a1,a2,a3=read_lattice_vectors_from_geometry()
+    volume = np.dot(a1, np.cross(a2, a3))
+    b1 = 2 * np.pi * np.cross(a2, a3) / volume
+    b2 = 2 * np.pi * np.cross(a3, a1) / volume
+    b3 = 2 * np.pi * np.cross(a1, a2) / volume
+    return b1, b2, b3
+
+def kpoints_reduced_to_cartesian_from_lattice(kpoints_reduced):
+    """
+    Convert k-points reduced in lattice cartesian
+    """
+    b1, b2, b3 = reciprocal_lattice_from_direct()
+    B = np.vstack([b1, b2, b3])
+    kpoints_reduced = np.array(kpoints_reduced)
+    ckp= kpoints_reduced @ B
+    return tuple(round(x, 8) for x in ckp)
+
+def parse_k_point_from_header(line):
+    """
+    Extract k-point from the header comment line.
+    Example line:
+    # k-point 1 : at relative reciprocal-space coordinates : 0.00000000 0.00000000 0.00000000
+    """
+    match = re.search(r"coordinates\s*:\s*([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)", line)
+    if match:
+        kx, ky, kz = map(float, match.groups())
+        return (kx, ky, kz)
+    else:
+        raise ValueError("Failed to extract k-point from line: " + line)
+
+def _parse_matrix_block(lines, start_idx):
+    """
+    Helper function to safely parse a matrix block until a new section or EOF is reached.
+    """
+    data = []
+    for line in lines[start_idx:]:
+        stripped = line.strip()
+        if stripped == "":
+            continue
+        # Break if we hit a new comment block (e.g., spin channel 2)
+        if stripped.startswith("#"):
+            break
+        values = list(map(float, stripped.split()))
+        if len(values) % 2 != 0:
+            raise ValueError(f"Unexpected number of columns in line: {line}")
+        # Combine real and imaginary parts
+        row = [complex(values[i], values[i+1]) for i in range(0, len(values), 2)]
+        data.append(row)
+    return np.array(data, dtype=complex)
+
+def read_complex_hk_matrix(filename, is_spin=False):
+    with open(filename, 'r') as f:
+        lines = f.readlines()
+        
+    # Find k-point from first comment line
+    for line in lines:
+        if line.strip().startswith("#") and "coordinates" in line:
+            k_point = parse_k_point_from_header(line)
+            break
+    else:
+        raise ValueError(f"No k-point line found in {filename}")
+        
+    # Locate the start of the matrix for Spin 1
+    try:
+        spin1_start = lines.index("# spin channel        1\n")
+    except ValueError:
+        raise ValueError(f"'spin channel 1' section not found in {filename}")
+        
+    H_up = _parse_matrix_block(lines, spin1_start + 1)
+    
+    # If spin-polarized, attempt to read Spin 2 and construct block diagonal
+    if is_spin:
+        try:
+            spin2_start = lines.index("# spin channel        2\n")
+        except ValueError:
+            raise ValueError(f"'spin channel 2' section not found in {filename}. Are you sure it's a spin-polarized run?")
+        
+        H_dn = _parse_matrix_block(lines, spin2_start + 1)
+        dim = H_up.shape[0]
+        zeros = np.zeros((dim, dim), dtype=complex)
+        matrix = np.block([[H_up, zeros], [zeros, H_dn]])
+    else:
+        matrix = H_up
+        
+    return k_point, matrix
+
+def read_complex_ok_matrix(filename, is_spin=False):
+    with open(filename, 'r') as f:
+        lines = f.readlines()
+        
+    # Find k-point from first comment line
+    for line in lines:
+        if line.strip().startswith("#") and "coordinates" in line:
+            k_point = parse_k_point_from_header(line)
+            break
+    else:
+        raise ValueError(f"No k-point line found in {filename}")
+        
+    # Locate the start of the matrix
+    try:
+        start_idx = lines.index("# spin channel        1\n")
+    except ValueError:
+        try:
+            start_idx = lines.index("#\n")
+        except ValueError:
+            raise ValueError(f"Start of matrix section not found in {filename}")
+            
+    S_up = _parse_matrix_block(lines, start_idx + 1)
+    
+    # If spin-polarized, check if Spin 2 exists for overlap.
+    # Collinear calculations often have spin-independent overlap matrices, 
+    # so we reuse S_up for S_dn if spin 2 is missing.
+    if is_spin:
+        has_spin_2 = False
+        try:
+            spin2_start = lines.index("# spin channel        2\n")
+            has_spin_2 = True
+        except ValueError:
+            pass
+            
+        if has_spin_2:
+            S_dn = _parse_matrix_block(lines, spin2_start + 1)
+        else:
+            S_dn = S_up 
+            
+        dim = S_up.shape[0]
+        zeros = np.zeros((dim, dim), dtype=complex)
+        matrix = np.block([[S_up, zeros], [zeros, S_dn]])
+    else:
+        matrix = S_up
+        
+    return k_point, matrix
+
+def read_all_hk_matrices(name, directory=".", is_spin=False):
+    """
+    Reads all *_matrix.* files in the directory and returns a dict:
+    { (kx, ky, kz): matrix }
+    """
+    k_matrices = {}
+    for filepath in glob(os.path.join(directory, name)):
+        try:
+            k, mat = read_complex_hk_matrix(filepath, is_spin)
+            k_matrices[k] = mat
+            print(f"[OK] Read matrix for k = {k} from {os.path.basename(filepath)}")
+        except Exception as e:
+            print(f"[ERROR] Skipping {filepath}: {e}")
+    return k_matrices
+
+def read_all_ok_matrices(name, directory=".", is_spin=False):
+    """
+    Reads all *_matrix.* files in the directory and returns a dict:
+    { (kx, ky, kz): matrix }
+    """
+    k_matrices = {}
+    for filepath in glob(os.path.join(directory, name)):
+        try:
+            k, mat = read_complex_ok_matrix(filepath, is_spin)
+            k_matrices[k] = mat
+            print(f"[OK] Read matrix for k = {k} from {os.path.basename(filepath)}")
+        except Exception as e:
+            print(f"[ERROR] Skipping {filepath}: {e}")
+    return k_matrices
+
+
+
+def fourier_transform_hamiltonian_fast(tp,Hk_dict, n_points,directory,force_h=False, imag_threshold=None,simmetrization=False):
+    """
+    Fast version of Fourier transform from H(k) to H(R) using numpy vectorization.
+    Args:
+        Hk_dict: dict where keys are (kx, ky, kz) and values are complex matrices H(k)
+        n_points: list of R integer vectors (n1, n2, n3)
+        imag_threshold: threshold to remove small imaginary parts
+    Returns:
+        HR_dict: dict where keys are R integer tuples and values are complex matrices H(R)
+    """
+    Hartree= 27.211386245988 #Convert hartree to eV.
+    k_list = np.array(list(Hk_dict.keys()))   # (Nk, 3)
+    Hk_list = np.array(list(Hk_dict.values())) # (Nk, dim, dim)
+    n_list = np.array(n_points)                # (Nr, 3)
+    Nk = len(k_list)
+    Nr = len(n_list)
+    dim = Hk_list.shape[1]
+    # Phase Matrix: (Nr, Nk)
+    phases = np.exp(-2j * np.pi * np.dot(n_list, k_list.T))  # (Nr, Nk)
+    # Apply Fourier Transform: (Nr, dim, dim)
+    HR_array = np.einsum('rk,kij->rij', phases, Hk_list) / Nk
+    # Force Hermicity
+    if force_h==True:
+        HR_array = 0.5 * (HR_array + HR_array.conj().transpose(0,2,1))  # (rij) -> (rij)*
+        print(f"\n[OK] Forced the Hermitian {'Hamiltonian' if tp=='ham' else 'Overlap'} matrix")
+    # Clear numerical residus
+    if imag_threshold!=None:
+        HR_array.imag[np.abs(HR_array.imag) < imag_threshold] = 0.0
+        print(f"\n[OK] Removed imaginary values < {imag_threshold} in  {'Hamiltonian' if tp=='ham' else 'Overlap'} matrix")
+    # Calculate the lattice vectors    
+    a1,a2,a3=read_lattice_vectors_from_geometry(filename=directory+"/geometry.in")
+    list_r=[]
+    for n in n_list:
+        list_r.append(np.dot(n,[a1,a2,a3]))
+    # Convert to dictionary
+    if tp=='ham':
+        HR_dict = {tuple(n): HR*Hartree for n, HR in zip(list_r, HR_array)}
+    if tp=='ove':
+        HR_dict = {tuple(n): HR for n, HR in zip(list_r, HR_array)}
+
+    # Simetrization
+    if simmetrization==True:
+        for R in HR_dict.keys():
+            HR = HR_dict[R]
+            HR_minus = HR_dict.get(tuple(-np.array(R)), np.zeros_like(HR))
+            HR_sym = 0.5 * (HR + HR_minus.conj().T)
+            HR_dict[R] = HR_sym
+        print(f"\n[OK] Symmetrize the {'Hamiltonian' if tp=='ham' else 'Overlap'} matrix")
+
+    return HR_dict
+
+
+def fourier_transform_hamiltonian(tp,Hk_dict,n_points,directory,force_h=False, imag_threshold=None,simmetrization=False):
+    """
+    Performs a discrete Fourier transform from H(k) to H(R),
+    and sets small imaginary parts (abs < imag_threshold) to zero.
+
+    Args:
+        Hk_dict: dict where keys are (kx, ky, kz) and values are complex matrices H(k)
+        rposition: list of R vectors (tuples or arrays)
+        imag_threshold: threshold below which imaginary parts are discarded
+
+    Returns:
+        HR_dict: dict where keys are R (as tuple) and values are complex matrices H(R)
+    """
+    Hartree= 27.211386245988 #Convert hartree to eV.
+    HR_dict = {}
+    k_points = np.array(list(Hk_dict.keys()))
+    Hk_matrices = list(Hk_dict.values())
+    for R in n_points:
+        R = np.array(R)
+        HR = np.zeros_like(Hk_matrices[0], dtype=complex)
+        for k, Hk in zip(k_points, Hk_matrices):
+            phase = np.exp(-2j * np.pi * np.dot(k, R))
+            HR += phase * Hk
+        HR /= len(k_points)
+        #force Hermicity
+        if force_h==True:
+            HR = 0.5 * (HR + HR.conj().T)  # (rij) -> (rij)*
+            print(f"\n[OK] Forced the Hermitian {'Hamiltonian' if tp=='ham' else 'Overlap'} matrix")
+        # Clear numerical residus
+        if imag_threshold!=None:
+            HR.imag[np.abs(HR.imag) < imag_threshold] = 0.0
+            print(f"\n[OK] Removed imaginary values < {imag_threshold} in  {'Hamiltonian' if tp=='ham' else 'Overlap'} matrix")
+        # Calculate the lattice vectors and cartesian R points  
+        a1,a2,a3=read_lattice_vectors_from_geometry(filename=directory+"/geometry.in")
+        cart=np.dot(R,[a1,a2,a3])
+        if tp=='ham':
+            HR_dict[tuple(cart)] = HR*Hartree
+        if tp=='ove':
+            HR_dict[tuple(cart)] = HR
+    # simetrization
+    if simmetrization==True:
+        for R in HR_dict.keys():
+            HR = HR_dict[R]
+            HR_minus = HR_dict.get(tuple(-np.array(R)), np.zeros_like(HR))
+            HR_sym = 0.5 * (HR + HR_minus.conj().T)
+            HR_dict[R] = HR_sym
+        print(f"\n[OK] Symmetrize the {'Hamiltonian' if tp=='ham' else 'Overlap'} matrix")
+    return HR_dict
+
+def check_if_hamiltonians_are_real(HR_dict, tol=1e-10):
+    """
+    Verrify if all matrix are reals (do not have imaginary part)
+    """
+    all_real = True
+    for R, H in HR_dict.items():
+        if np.any(np.abs(H.imag) > tol):
+            print(f"\n[WARNING] H(R) at R = {R} has non-negligible imaginary components.")
+            all_real = False
+    if all_real:
+        print("\n[OK] All matrices are real (within tolerance).")
+    return all_real
+
+# basis_set-NP / basis_set-SP: the basis functions of FHI-aims in the order of its matrices,
+#   bindex aspecie ax ay az l m spin orbital
+# from control.in (the radial functions of each species) and geometry.in (the atoms), with the
+# order of FHI-aims (shrink_fixed_basis_phi_thresh.f90): atom by atom as in geometry.in; for each
+# atom l = 0, 1, 2, ...; for each l the radial functions of that l (minimal basis, confined,
+# ionic, hydro, gaussian; aims sorts them by cutoff radius inside the l shell, which changes
+# which radial function is where but not l and m); for each radial function m = -l..l.
+# The real harmonics of aims (increment_ylm) have m = -l..l in the order of sisl/SIESTA, the
+# convention of every interface: p: py, pz, px; d: dxy, dyz, dz2, dxz, dx2-y2.
+# SP: the matrices are [[H_up, 0], [0, H_dn]]: all orbitals spin up (1), then spin down (-1).
+
+L_LETTER = {"s": 0, "p": 1, "d": 2, "f": 3, "g": 4, "h": 5, "i": 6}
+ORBITAL_NAME = {(0, 0): "s",
+                (1, -1): "py", (1, 0): "pz", (1, 1): "px",
+                (2, -2): "dxy", (2, -1): "dyz", (2, 0): "dz2", (2, 1): "dxz", (2, 2): "dx2-y2",
+                (3, -3): "fy(3x2-y2)", (3, -2): "fxyz", (3, -1): "fyz2", (3, 0): "fz3",
+                (3, 1): "fxz2", (3, 2): "fz(x2-y2)", (3, 3): "fx(x2-3y2)"}
+
+
+def _l_value(token):
+    return L_LETTER[token.lower()] if token.lower() in L_LETTER else int(token)
+
+
+def read_species_radial_l(filename="control.in"):
+    """{species: [l of each radial basis function]} from the species blocks of control.in:
+    the minimal basis (each 'valence n l' gives the shells n' = l+1..n of that l, core included,
+    unless include_min_basis .false.), and the ionic, hydro, confined, sto and gaussian lines;
+    for_aux lines (auxiliary basis) and ion_occ are not basis functions"""
+    species, cur, minimal, skip = {}, None, {}, 0
+    for raw in open(filename):
+        words = raw.split("#")[0].split()
+        if skip:                                    # primitives of a contracted gaussian
+            skip -= 1
+            continue
+        if not words:
+            continue
+        key = words[0].lower()
+        if key == "species":
+            cur = words[1]
+            species[cur], minimal[cur] = [], []
+        elif cur is None:
+            continue
+        elif key == "include_min_basis" and words[1].lower().startswith(".f"):
+            minimal[cur] = None
+        elif key == "valence" and minimal[cur] is not None:
+            n, l = int(words[1]), _l_value(words[2])
+            minimal[cur] += [l] * (n - l)
+        elif key in ("ionic", "hydro", "confined", "sto"):
+            species[cur].append(_l_value(words[2]))
+        elif key == "gaussian":
+            species[cur].append(int(words[1]))
+            nprim = int(words[2])
+            skip = nprim if nprim > 1 else 0
+    return {s: (minimal[s] or []) + species[s] for s in species}
+
+
+def read_atoms_from_geometry(filename="geometry.in"):
+    """[(species, Cartesian position (A))] of the atom, atom_frac and empty lines of geometry.in"""
+    lat = None
+    try:
+        lat = np.array(read_lattice_vectors_from_geometry(filename))
+    except ValueError:
+        pass
+    atoms = []
+    for raw in open(filename):
+        w = raw.split("#")[0].split()
+        if w and w[0] in ("atom", "empty"):
+            atoms.append((w[4], np.array([float(x) for x in w[1:4]])))
+        elif w and w[0] == "atom_frac":
+            atoms.append((w[4], np.array([float(x) for x in w[1:4]]) @ lat))
+    return atoms
+
+
+def write_basis_set(directory, nbasis, pol_flag):
+    """basis_set-<NP|SP> of the aims run in directory; None (and why) when the basis of
+    control.in does not give the nbasis functions per spin of the matrices"""
+    radial = read_species_radial_l(os.path.join(directory, "control.in"))
+    atoms = read_atoms_from_geometry(os.path.join(directory, "geometry.in"))
+    missing = sorted({s for s, _ in atoms if s not in radial})
+    if missing:
+        return None, "species {} not in control.in".format(", ".join(missing))
+    rows = []
+    for sp, pos in atoms:
+        for l in sorted(set(radial[sp])):
+            for _ in range(radial[sp].count(l)):
+                rows += [(sp, pos, l, m) for m in range(-l, l + 1)]
+    if len(rows) != nbasis:
+        return None, ("control.in gives {} basis functions, the matrices have {} (aims removed "
+                      "nearly dependent functions?)".format(len(rows), nbasis))
+    name = "basis_set-" + pol_flag
+    spins = (0,) if pol_flag == "NP" else (1, -1)          # SP and SOC: up block, then down block
+    with open(name, "w") as f:
+        f.write("bindex aspecie ax ay az l m spin orbital\n")
+        b = 0
+        for spin in spins:
+            for sp, pos, l, m in rows:
+                b += 1
+                f.write("{}   {}   {:.10f}   {:.10f}   {:.10f}   {}   {}   {}   {}\n".format(
+                    b, sp, pos[0], pos[1], pos[2], l, m, spin, ORBITAL_NAME.get((l, m), "l{}m{}".format(l, m))))
+    return name, "{} functions per spin".format(nbasis)
+
+
+def write_wantibexos(h_real,s_real,scisor,directory, pol_flag):
+    lattice=read_lattice_vectors_from_geometry(directory+"/geometry.in")
+    outfile = open("fhi_tb.ham", "w")
+    outfile.write(f"{pol_flag}\n")
+    outfile.write(f"{scisor}\n")
+    outfile.write(f"0.000000\n")
+    for i in range(3):
+        outfile.write(f"{lattice[i][0]:.8f} {lattice[i][1]:.8f} {lattice[i][2]:.8f}\n")
+    fk= next(iter(h_real))
+    outfile.write(f"{len(h_real[fk][0])}\n")
+    outfile.write(f"{len(h_real)}\n")
+    outfile.write(f"#rcell x   rcell y   rcell z   i   j   ReH   ImH   S\n")
+    for k in h_real.keys():
+        h_matrix=h_real[k]
+        s_matrix=s_real[k]
+        for (i, j), el in np.ndenumerate(h_matrix):
+            s_el=s_matrix[i,j]
+            outfile.write(f"{k[0]:.8f}  {k[1]:.8f}  {k[2]:.8f} {i+1}  {j+1}  {el.real:.8f}  {el.imag:.8f}  {s_el.real:.8f}\n")
+    outfile.close()
+    return
+
+def is_hermitian(H, tol=1e-10):
+    """
+    Verifica se uma matriz é hermitiana: H == H†
+
+    Args:
+        H: matriz complexa
+        tol: tolerância para comparar (default: 1e-10)
+
+    Returns:
+        True se H for hermitiana, False caso contrário
+    """
+    return np.allclose(H, H.conj().T, atol=tol)
+
+def check_number_matrix_and_grid(matrix,matrix2,nr):
+    if len(matrix)==len(nr) and len(matrix2)==len(nr):
+        print("\n[OK] Check: The number of matrix is the same of k-points and R-points")
+    else:
+        print("\n[FAIL] The number of matrix is different of k-points and R-points!")
+        raise ValueError("Verify the grid of k-points")
+
+
+def analyze_matrices(matrix_dict):
+    """
+    Analyze a dictionary of matrices: check hermiticity and nullity.
+    Also compute distance from origin and sort accordingly.
+
+    Args:
+        matrix_dict (dict): Keys are 3D positions (tuples), values are 2D numpy arrays (matrices).
+
+    Prints:
+        A formatted table with position, distance, Hermitian check, and null check.
+    """
+    results = []
+
+    for pos, mat in matrix_dict.items():
+        mat = np.array(mat)
+        is_hermitian = np.allclose(mat, mat.conj().T)
+        is_null = np.allclose(mat, 0)
+
+        # Distance from origin
+        distance = np.linalg.norm(pos)
+        
+        # Formata a posição x, y, z com 3 casas decimais
+        pos_str = f"({pos[0]:.3f}, {pos[1]:.3f}, {pos[2]:.3f})"
+
+        results.append([
+            pos_str,
+            distance,
+            "yes" if is_hermitian else "no",
+            "yes" if is_null else "no"
+        ])
+
+    # Sort by distance
+    results.sort(key=lambda x: x[1])
+
+    # Print table
+    print(tabulate(
+        results,
+        headers=["Position", "Distance", "Hermitian", "Null"],
+        tablefmt="github",
+        floatfmt=".3f"
+    ))
+    return
+
+
+def main_generator_kpoints(nk,shift=False):
+    print_header()
+    print(f"\n[INFO] Monkhorst-Pack mesh: {nk[0]} x {nk[1]} x {nk[2]}")
+    print(f"\n[INFO] Shifted grid: {'Yes' if shift else 'No (centered at 0)'}\n")
+    print("[INFO] Generating Monkhorst-Pack k-points...")
+    kpoints_reduced,mesh_k = generate_monkhorst_pack_grid(nk,shift)
+    print(f"[OK]   Total k-points generated: {len(kpoints_reduced)}\n")
+    print(f"[INFO] Writing k-points to FHI-aims file: k-points_for_FHI.dat")
+    write_fhi_static_kpoints(kpoints_reduced,mesh_k)
+    print("\n[OK]   Output written successfully.")
+    print("\n[DONE] All tasks completed.")
+    print_footer_kp()
+    return
+
+def main_generator_hamiltonian(nk,directory,shift=False,method='vec',force_h=False, imag_threshold=None,simmetrization=False, polarization='np'):
+    print_header()
+    
+    is_spin = (polarization == 'sp')
+    
+    # Determine R points
+    print(f"[INFO] Monkhorst-Pack mesh: {nk[0]} x {nk[1]} x {nk[2]}")
+    print(f"[INFO] Shifted grid: {'Yes' if shift else 'No (centered at 0)'}\n")
+    print(f"[INFO] Spin-polarized mode: {'Yes' if is_spin else 'No'}\n")
+    rposition,n_points,k_grid=positons_define(directory,nk,shift)
+    
+    #extract the hamiltonian H(k) and k points
+    Hk_dict = read_all_hk_matrices("KS_hamiltonian_matrix.*.kpt_1.out", directory, is_spin)
+    print(f"[INFO] Total Hamiltian matrix and k-points read: {len(Hk_dict)}")
+    
+    #extract the overlap S(k) and k points
+    Sk_dict = read_all_ok_matrices("KS_overlap_matrix.*.kpt_1.out", directory, is_spin)
+    print(f"[INFO] Total Overlap matrix and k-points read: {len(Sk_dict)}")
+    
+    #Check the numer of matrix is the same of kpoints and R.
+    check_number_matrix_and_grid(Hk_dict,Sk_dict,n_points)
+    
+    #Make the Fourier Transform
+    if method=="vec":
+        HR_dict = fourier_transform_hamiltonian_fast('ham',Hk_dict, n_points,directory,force_h, imag_threshold,simmetrization)
+        SR_dict = fourier_transform_hamiltonian_fast('ove',Sk_dict, n_points,directory,force_h, imag_threshold,simmetrization)
+    if method=="std":
+        HR_dict = fourier_transform_hamiltonian('ham',Hk_dict, n_points,directory,force_h, imag_threshold,simmetrization)
+        SR_dict = fourier_transform_hamiltonian('ove',Sk_dict, n_points,directory,force_h, imag_threshold,simmetrization)
+        
+    print("\n[INFO] Check if the Hamiltonian matrix are real...")
+    check=check_if_hamiltonians_are_real(HR_dict)
+    print("\n[INFO] Check if the Overlap matrix are real...")
+    check=check_if_hamiltonians_are_real(SR_dict)
+    print("\n[INFO] Hamiltonian Matrix in Real Space:")
+    check=analyze_matrices(HR_dict)
+    print("\n[INFO] Overlap Matrix in Real Space:")
+    check=analyze_matrices(SR_dict)
+    print("\n[INFO] Write in Wantibexos format...")
+    write_wantibexos(HR_dict,SR_dict,scisor,directory, polarization.upper())
+    print("\n[INFO] Complete. Created a file fhi_tb.ham !")
+    dim = next(iter(HR_dict.values())).shape[0]
+    bname, why = write_basis_set(directory, dim // 2 if is_spin else dim, polarization.upper())
+    print("[INFO] {} ({})".format("Created " + bname if bname else "basis_set not written", why))
+    print("\n[DONE] All tasks completed.\n")
+    print_footer()
+    return
+
+# ------------------------------------------------------------------ real space (patch realspace_hs_soc)
+HARTREE_EV = 27.211386245988
+BOHR_A = 0.529177210903
+
+
+def aims_wrap_shift(atoms_xyz, lat):
+    """n_a (integers per atom) with FHI-aims's internal position r'_a = r_a - n_a.lat: the fractional
+    coordinates taken to (-1/2, 1/2] (n = ceil(f - 1/2)), to which the cells of its real-space matrices
+    refer (found on the overlap of MoS2: the S at f_z = 0.587 is moved by one cell, the Mo at exactly
+    f_z = 0.5 is not)"""
+    f = np.asarray(atoms_xyz) @ np.linalg.inv(lat)
+    return np.ceil(f - 0.5 - 1e-8).astype(int)
+
+
+def read_realspace_hs_soc(filename, atom_of=None, nshift=None):
+    """the file realspace-hs-soc.out of the patched FHI-aims (output realspace_hs_soc): n_basis, n_spin,
+    lattice (A), {R: (H (n_spin, n, n) Hartree, S (n, n), Pi (3, n, n))} with the full matrices: the file
+    has the packed upper triangle i <= j of each cell, the rest follows from X_ji(-R) = X_ij(R) (H, S) and
+    Pi_ji(-R) = -Pi_ij(R) (Pi real antisymmetric).
+    FHI-aims's cells refer to the atoms wrapped into [-1/2, 1/2) (aims_wrap_shift): with atom_of (atom of
+    each basis function) and nshift (n_a per atom) the element of cell R between functions of atoms a, b
+    is moved to R + n_a - n_b, the cell of the positions of geometry.in (found on the overlap: without it
+    two S atoms of MoS2 3 A apart showed up at 21 A; the bands along an in-plane path do not see it)"""
+    with open(filename) as f:
+        f.readline()
+        n, nspin, ncell, nent = (int(x) for x in f.readline().split())
+        lat = np.array([[float(x) for x in f.readline().split()] for _ in range(3)]) * BOHR_A
+        cells = {}
+        for _ in range(ncell):
+            w = f.readline().split()
+            cells[int(w[0])] = tuple(int(x) for x in w[1:4])
+        d = np.loadtxt(f, ndmin=2)
+    if len(d) != nent:
+        raise SystemExit(f"{filename}: {len(d)} elements, the header says {nent}")
+    out = {}
+
+    def mats(R):
+        if R not in out:
+            out[R] = (np.zeros((nspin, n, n)), np.zeros((n, n)), np.zeros((3, n, n)))
+        return out[R]
+
+    ic, i, j = d[:, 0].astype(int), d[:, 1].astype(int) - 1, d[:, 2].astype(int) - 1
+    Rcell = np.array([cells[c] for c in ic])
+    if atom_of is not None:
+        Rcell = Rcell + nshift[atom_of[i]] - nshift[atom_of[j]]
+    keys = [tuple(r) for r in Rcell]
+    groups = {}
+    for idx, key in enumerate(keys):
+        groups.setdefault(key, []).append(idx)
+    for R, idxs in groups.items():
+        R = tuple(int(x) for x in R)
+        mR = tuple(-x for x in R)
+        sel = np.array(idxs)
+        a, b = i[sel], j[sel]
+        H, S, P = mats(R)
+        Hm, Sm, Pm = mats(mR)
+        S[a, b] = d[sel, 3]
+        Sm[b, a] = d[sel, 3]
+        for sp in range(nspin):
+            H[sp, a, b] = d[sel, 4 + sp]
+            Hm[sp, b, a] = d[sel, 4 + sp]
+        for c3 in range(3):
+            P[c3, a, b] = d[sel, 4 + nspin + c3]
+            Pm[c3, b, a] = -d[sel, 4 + nspin + c3]
+    return n, nspin, lat, out
+
+
+def realspace_tb(data, soc, sign=None):
+    """{R: (H(R) eV, S(R))} on the WanTiBEXOS basis: SOC (2n, spin blocks up, down) with
+    H_SOC = sigma . V, V_c(R) = -i Pi_c(R) (construct_soc_hamiltonian of FHI-aims); else NP/SP"""
+    n, nspin, lat, mats = data
+    out = {}
+    ss = np.outer(sign, sign) if sign is not None else 1.0
+    for R, (H, S, P) in sorted(mats.items(), key=lambda kv: (sum(map(abs, kv[0])), kv[0])):
+        H, S, P = H * ss, S * ss, P * ss
+        if soc:
+            V = -1j * P                                    # (3, n, n)
+            Hu = H[0]
+            Hd = H[1] if nspin == 2 else H[0]
+            HH = np.block([[Hu + V[2], V[0] - 1j * V[1]], [V[0] + 1j * V[1], Hd - V[2]]])
+            SS = np.block([[S, np.zeros_like(S)], [np.zeros_like(S), S]])
+        elif nspin == 2:
+            z = np.zeros_like(S)
+            HH = np.block([[H[0], z], [z, H[1]]]).astype(complex)
+            SS = np.block([[S, z], [z, S]])
+        else:
+            HH, SS = H[0].astype(complex), S
+        out[R] = (HH * HARTREE_EV, SS)
+    return out
+
+
+def tb_fermi_level(cells, nelec, kind, nk=12, periodic=(True, True, False)):
+    """midgap or Fermi level (eV) of H(k), S(k) on an nk mesh along the periodic directions, filling
+    nelec electrons: NP 2 per state, SP (two blocks) and SOC (spinors) 1 per state"""
+    blocks = 2 if kind == "SP" else 1
+    R = np.array(list(cells))
+    H = np.array([v[0] for v in cells.values()])
+    S = np.array([v[1] for v in cells.values()])
+    nb = H.shape[1] // blocks
+    grids = [np.arange(nk) / nk if p else [0.0] for p in periodic]
+    ks = np.array(np.meshgrid(*grids, indexing="ij")).reshape(3, -1).T
+    ev = []
+    for k in ks:
+        ph = np.exp(2j * np.pi * (R @ k))
+        Hk, Sk = np.einsum("r,rij->ij", ph, H), np.einsum("r,rij->ij", ph, S)
+        for b in range(blocks):
+            sl = slice(b * nb, (b + 1) * nb)
+            L = np.linalg.cholesky(Sk[sl, sl])
+            ev.append(np.linalg.eigvalsh(np.linalg.solve(L, np.linalg.solve(L, Hk[sl, sl]).conj().T)))
+    ev = np.sort(np.concatenate(ev))
+    per_state = 2 if kind == "NP" else 1
+    nocc = int(round(nelec * len(ks) / per_state))
+    vbm, cbm = ev[nocc - 1], ev[nocc]
+    if cbm - vbm > 1e-3:
+        return 0.5 * (vbm + cbm), f"midgap of a k mesh (VBM {vbm:.4f}, CBM {cbm:.4f} eV)"
+    return vbm, "Fermi level of a k mesh (T = 0)"
+
+
+def write_tb_rowfast(path, kind, lat, cells):
+    """the layout of siesta2wtb.py --format text: the row index runs fastest, as
+    hamiltonian_nort_input_read of wtb.x reads it (it skips the i j columns)"""
+    nb = next(iter(cells.values()))[0].shape[0]
+    with open(path, "w") as f:
+        f.write(f"{kind}\n{0.0:.12e}\n{0.0:.12e}\n")
+        for v in lat:
+            f.write(f"{v[0]:.12e}  {v[1]:.12e}  {v[2]:.12e}\n")
+        f.write(f"{nb}\n{len(cells)}\n#rcell x   rcell y   rcell z   i   j   ReH   ImH   S\n")
+        for R, (H, S) in cells.items():
+            r = np.array(R) @ lat
+            pre = f"{r[0]:.12e}   {r[1]:.12e}   {r[2]:.12e}   "
+            for j in range(nb):
+                for i in range(nb):
+                    f.write(f"{pre}{i + 1}   {j + 1}   {H[i, j].real:.12e}   {H[i, j].imag:.12e}   {S[i, j]:.12e}\n")
+
+
+def main_realspace(filename, directory, name, soc, efermi, nelec):
+    """aims2wtb.py --realspace: H(R), S(R) (and the SOC term) from realspace-hs-soc.out"""
+    # the atom of each basis function (from control.in/geometry.in) and the wrap of FHI-aims
+    radial = read_species_radial_l(os.path.join(directory, "control.in"))
+    atoms = read_atoms_from_geometry(os.path.join(directory, "geometry.in"))
+    atom_of = np.concatenate([[ia] * sum(2 * l + 1 for l in radial[sp]) for ia, (sp, _) in enumerate(atoms)]).astype(int)
+    lat_g = np.array(read_lattice_vectors_from_geometry(os.path.join(directory, "geometry.in")))
+    nshift = aims_wrap_shift([p for _, p in atoms], lat_g)
+    data = read_realspace_hs_soc(os.path.join(directory, filename), atom_of, nshift)
+    n, nspin = data[0], data[1]
+    if len(atom_of) != n:
+        raise SystemExit(f"control.in gives {len(atom_of)} basis functions, the file has {n}")
+    kind = "SOC" if soc else ("NP" if nspin == 1 else "SP")
+    # FHI-aims's real harmonics carry the Condon-Shortley phase: (-1)^m for m > 0 (px, dxz, fxz2,
+    # fx(x2-3y2) come with the opposite sign; found on the overlap of MoS2). Flipping those functions
+    # (a gauge change) makes the orbitals of the file the usual real harmonics named in basis_set-*
+    ms = np.array([m for sp_, _ in atoms for l in sorted(set(radial[sp_]))
+                   for _ in range(radial[sp_].count(l)) for m in range(-l, l + 1)])
+    sign = np.where((ms > 0) & (ms % 2 == 1), -1.0, 1.0)
+    cells = realspace_tb(data, soc, sign)
+    lat = data[2]
+    if efermi is None:
+        if nelec is None:
+            txt = open(os.path.join(directory, "aims.out")).read() if os.path.exists(os.path.join(directory, "aims.out")) else ""
+            m = re.findall(r"Formal number of electrons \(from input files\)\s*:\s*(\S+)", txt) or \
+                re.findall(r"\|\s*Total number of electrons\s*:\s*(\S+)", txt)
+            if not m:
+                raise SystemExit("no electron count: give --nelec or --efermi (or keep aims.out next to the file)")
+            nelec = float(m[-1])
+        periodic = tuple(np.linalg.norm(v) < 15.0 for v in lat)       # long vectors: vacuum
+        ef, why = tb_fermi_level(cells, nelec, kind, periodic=periodic)
+    else:
+        ef, why = efermi, "--efermi"
+    cells = {R: (H - ef * S, S) for R, (H, S) in cells.items()}
+    out = f"{name}-{kind}.dat"
+    write_tb_rowfast(out, kind, lat, cells)
+    print(f"{filename}: {kind}, {n} orbitals{' x 2 spins' if kind != 'NP' else ''}, {len(cells)} R vectors; "
+          f"E_F = {ef:.6f} eV ({why}); file holds H - E_F S")
+    print(f"written: {out} (PARAMS_FILE, DFT= S)")
+    bname, why = write_basis_set(directory, n, kind)
+    print(f"written: {bname}" if bname else f"WARNING: basis_set not written: {why}")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="FHI-aims -> WanTiBEXOS tight-binding input (DFT= \"S\"). Three modes (choose one): "
+                    "--kpoints writes the k-point list for an FHI-aims run that prints H(k) and S(k); --wtb Fourier "
+                    "transforms those H(k), S(k) to H(R), S(R) (fhi_tb.ham); --realspace reads H(R), S(R) and the "
+                    "spin-orbit matrix written by the patched FHI-aims (patches/fhi-aims, output realspace_hs_soc) and "
+                    "writes <name>-SOC.dat (or NP/SP). All modes write basis_set-* from control.in and geometry.in.",
+        epilog="Examples:  python aims2wtb.py --kpoints --nk 9 9 1   |   python aims2wtb.py --wtb --nk 9 9 1 "
+               "--directory run   |   python aims2wtb.py --realspace realspace-hs-soc.out --directory run")
+
+    mode_group = parser.add_mutually_exclusive_group(required=True)
+    mode_group.add_argument('--kpoints', action='store_true', help='mode: write the Monkhorst-Pack k-point list for the FHI-aims run (needs --nk)')
+    mode_group.add_argument('--wtb', action='store_true', help='mode: Fourier transform the H(k), S(k) printed by FHI-aims to H(R), S(R) (needs --nk and --directory)')
+    mode_group.add_argument('--realspace', metavar='FILE', nargs='?', const='realspace-hs-soc.out',
+                            help='mode: read H(R), S(R) and the spin-orbit matrix written by the patched FHI-aims '
+                                 '(output realspace_hs_soc; patches/fhi-aims) and write <name>-SOC.dat '
+                                 '(or NP/SP with --no-soc) [FILE: realspace-hs-soc.out]')
+
+    parser.add_argument('--nk', type=int, nargs=3, metavar=('N1', 'N2', 'N3'),
+                        help='--kpoints/--wtb (required): Monkhorst-Pack k mesh of the run, e.g. --nk 9 9 1')
+    parser.add_argument('--no-soc', action='store_true', help='--realspace: write the scalar-relativistic NP/SP file, without the spin-orbit term')
+    parser.add_argument('--name', default='aims', help='--realspace: prefix of the tight-binding file [aims]')
+    parser.add_argument('--efermi', type=float, default=None,
+                        help='--realspace: energy zero in eV [midgap, or Fermi level, of a k mesh]')
+    parser.add_argument('--nelec', type=float, default=None,
+                        help='--realspace: number of electrons for the Fermi level [read from aims.out]')
+    parser.add_argument('--directory', type=str, default='.', help='--wtb/--realspace: folder with the FHI-aims outputs, control.in and geometry.in [.]')
+    parser.add_argument('--shift', action='store_true', help='--kpoints/--wtb: use a shifted Monkhorst-Pack mesh [not shifted, Gamma-centred]')
+    parser.add_argument('--method', choices=['vec', 'std'], default='vec',
+                        help='--wtb: Fourier transform implementation, vec (vectorized, fast) or std (plain loops; same result) [vec]')
+    parser.add_argument('--scissor', type=str, default="0.00000", help='--wtb: scissor operator in eV written in the header of fhi_tb.ham [0.00]')
+    parser.add_argument('--force-hermitian',  action='store_true', help='--wtb: force H(R) to be Hermitian [off]. Warning: imposing this symmetry can give wrong results')
+    parser.add_argument('--imag-threshold',type=float, help='--wtb: set to zero the imaginary parts smaller than this, e.g. 1e-10 [keep all]')
+    parser.add_argument('--symmetrize',  action='store_true', help='--wtb: symmetrize the matrices between R and -R [off]')
+    
+    # ARGUMENT FOR POLARIZATION
+    parser.add_argument('--polarization', choices=['np', 'sp'], default='np', help='--wtb: np (spin unpolarized) or sp (spin polarized: up and down blocks on the diagonal) [np]')
+
+    args = parser.parse_args()
+    if (args.kpoints or args.wtb) and args.nk is None:
+        parser.error("--nk is required with --kpoints and --wtb")
+
+    if args.realspace:
+        main_realspace(args.realspace, args.directory, args.name, not args.no_soc, args.efermi, args.nelec)
+    elif args.kpoints:
+        main_generator_kpoints(args.nk,args.shift)
+
+    elif args.wtb:
+        # Set global variables if needed by subroutines
+        global scisor
+        scisor = args.scissor
+        global shift
+        shift = args.shift
+
+        main_generator_hamiltonian(
+            nk=args.nk,
+            directory=args.directory,
+            method=args.method,
+            force_h=args.force_hermitian,
+            imag_threshold=args.imag_threshold,
+            simmetrization=args.symmetrize,
+            polarization=args.polarization)
+
+if __name__ == "__main__":
+    main()

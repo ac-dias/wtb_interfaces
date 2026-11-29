@@ -1,0 +1,21 @@
+#!/bin/bash
+#PBS -N crystal-mos2-soc
+#PBS -l select=1:ncpus=72:mpiprocs=36
+#PBS -l walltime=24:00:00
+#PBS -j oe
+# Example job script (PBS): adapt the resources, the scheduler directives and the way the programs
+# below are made available on your machine (environment modules, PATH, ...).
+# 1c: scalar run (unrestricted, no symmetry) + properties printing H and S of the cells;
+# 2c: CRYSTAL's own second-variational SOC (reference bands), from the 1c density.
+# Use one MPI process per physical core (some MPI builds refuse to oversubscribe hyperthreads).
+cd "$PBS_O_WORKDIR"
+# make available here: CRYSTAL23 (Pcrystal, properties)
+export OMP_NUM_THREADS=1
+rm -rf run_1c run_2c; mkdir run_1c run_2c
+cd run_1c
+cp ../mos2_1c.d12 INPUT; mpirun -np 36 Pcrystal > ../mos2_1c.out 2>&1
+cp ../mos2_1c.d3 INPUT; properties < INPUT > ../mos2_1c.prop.out 2>&1
+cd ../run_2c
+cp ../run_1c/fort.9 fort.20
+cp ../mos2_2c.d12 INPUT; mpirun -np 36 Pcrystal > ../mos2_2c.out 2>&1
+cp ../mos2_2c_band.d3 INPUT; properties < INPUT > ../mos2_2c.band.out 2>&1

@@ -1,0 +1,15 @@
+hetero density 2
+0.400000 0.020000 5.000000e-05 40.000000
+400 200
+3
+'wave1_4d.dat' 2
+'wave1_5s.dat' 0
+'wave1_5p.dat' 1
+'potentials1.dat'
+'density1.dat'
+3
+'wave2_3s.dat' 0
+'wave2_3p.dat' 1
+'wave2_3d.dat' 2
+'potentials2.dat'
+'density2.dat'

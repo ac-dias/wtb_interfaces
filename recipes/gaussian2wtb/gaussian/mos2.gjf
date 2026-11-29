@@ -1,0 +1,24 @@
+%nprocshared=16
+%mem=16GB
+%chk=mos2.chk
+#p PBEPBE/GenECP 5D 7F iop(3/33=4) SCF=Tight
+
+MoS2 monolayer PBE (PBC), for gaussian2wtb.py
+
+0 1
+Mo   0.00000000   0.00000000   0.00000000
+S    1.58000000   0.91221386   1.58600000
+S    1.58000000   0.91221386  -1.58600000
+Tv   3.16000000   0.00000000   0.00000000
+Tv  -1.58000000   2.73664159   0.00000000
+
+S 0
+6-31G(d)
+****
+Mo 0
+LANL2DZ
+****
+
+Mo 0
+LANL2DZ
+

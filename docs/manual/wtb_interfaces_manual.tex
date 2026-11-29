@@ -1,0 +1,1449 @@
+% WanTiBEXOS Tools (wtb_interfaces): user manual
+% Build:  tectonic wtb_interfaces_manual.tex      (or: pdflatex twice)
+% The option tables in options/ are generated from the argparse parsers of the converters:
+%         python3 make_options.py
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,longtable,array,tabularx}
+\usepackage[table]{xcolor}
+\usepackage{enumitem}
+\usepackage{fancyvrb}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\usepackage{bookmark}
+
+\definecolor{wtbblue}{RGB}{31,78,121}
+\definecolor{codebg}{RGB}{245,246,248}
+\hypersetup{colorlinks=true,linkcolor=wtbblue,urlcolor=wtbblue,citecolor=wtbblue}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\setlist{itemsep=0.15em,topsep=0.3em}
+\renewcommand{\arraystretch}{1.15}
+
+% shell commands and file excerpts
+\DefineVerbatimEnvironment{shell}{Verbatim}{frame=leftline,framerule=1.2pt,rulecolor=\color{wtbblue},
+  fontsize=\small,xleftmargin=0.6em,framesep=0.6em}
+\DefineVerbatimEnvironment{filetext}{Verbatim}{frame=single,rulecolor=\color{gray!60},fontsize=\footnotesize,
+  framesep=0.5em}
+
+% option tables (generated, options/*.tex)
+\newenvironment{optiontable}{%
+  \footnotesize
+  \begin{longtable}{>{\raggedright\arraybackslash}p{0.22\textwidth}
+                    >{\raggedright\arraybackslash}p{0.17\textwidth}
+                    >{\raggedright\arraybackslash}p{0.53\textwidth}}
+  \toprule
+  \textbf{option} & \textbf{value} & \textbf{what it does} \\ \midrule \endfirsthead
+  \toprule
+  \textbf{option} & \textbf{value} & \textbf{what it does (continued)} \\ \midrule \endhead
+  \bottomrule \endfoot}%
+ {\end{longtable}}
+
+% long file names and options: allow line breaks after _ and / , more stretch before overfull lines
+\emergencystretch=4em
+\let\usorig\_
+\renewcommand{\_}{\usorig\allowbreak{}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\file}[1]{\texttt{#1}}
+\newcommand{\bra}[1]{\langle #1|}
+\newcommand{\ket}[1]{|#1\rangle}
+\newcommand{\br}{\mathbf{r}}
+\newcommand{\bR}{\mathbf{R}}
+\newcommand{\bk}{\mathbf{k}}
+\newcommand{\bQ}{\mathbf{Q}}
+\newcommand{\bG}{\mathbf{G}}
+\newcommand{\ang}{\text{\AA}}
+\newcommand{\soc}{\textsc{soc}}
+
+% one block per interface: what to read, the options table
+\newcommand{\options}[1]{\paragraph{Options of \file{#1.py}.}\input{options/#1}}
+
+\title{}
+\date{}
+
+\begin{document}
+
+% ------------------------------------------------------------------ title page
+\begin{titlepage}
+  \centering
+  \vspace*{1.5cm}
+  \includegraphics[width=0.72\textwidth]{../logo_grafeno.png}\par
+  \vspace{1.6cm}
+  {\Huge\bfseries\color{wtbblue} WanTiBEXOS Tools\par}
+  \vspace{0.4cm}
+  {\LARGE Interfaces from electronic-structure codes\\[0.2em] to WanTiBEXOS tight-binding models\par}
+  \vspace{1.2cm}
+  {\Large User manual\par}
+  \vspace{0.3cm}
+  {\large \code{wtb\_interfaces}, menu v0.01\par}
+  \vfill
+  {\large FHI-aims $\cdot$ CRYSTAL $\cdot$ DFTB+ $\cdot$ SIESTA $\cdot$ OpenMX $\cdot$ ABACUS $\cdot$ CP2K
+   $\cdot$ Gaussian $\cdot$ PySCF $\cdot$ GPAW\\ YAeHMOP $\cdot$ Quantum ESPRESSO + PAOFLOW $\cdot$
+   Wannier90 $\cdot$ phonopy\par}
+  \vspace{1cm}
+  {\large \today\par}
+\end{titlepage}
+
+\tableofcontents
+\clearpage
+
+% ==================================================================
+\section{Introduction}
+% ==================================================================
+
+\textbf{WanTiBEXOS} computes band structures, optical properties and excitons (Bethe--Salpeter equation, BSE) from
+a tight-binding model: the Hamiltonian matrix elements $H_{ij}(\bR)=\bra{i,\mathbf 0}\hat H\ket{j,\bR}$ between
+the basis functions $i$ of the home cell and $j$ of the cell at the lattice vector $\bR$ and, when the basis is
+not orthogonal, the overlap $S_{ij}(\bR)=\langle i,\mathbf 0|j,\bR\rangle$.
+
+\textbf{WanTiBEXOS Tools} (\code{wtb\_interfaces}) is the set of converters that write those models from the
+output of 14 electronic-structure codes (and of phonopy). Each converter is a single Python script in
+\file{source/}, runnable on its own, and writes
+\begin{itemize}
+  \item the tight-binding model ($H(\bR)$ and $S(\bR)$, or $H(\bR)$ of an orthogonal basis),
+  \item the basis file \file{basis\_set-<TYPE>} (species, position, $l$, $m$, spin and name of every function),
+  \item where the code allows it, the \textbf{position matrix} $\bra{i,\mathbf 0}\br\ket{j,\bR}$ and the
+        \textbf{form factors} $\bra{i,\mathbf 0}e^{i\bQ\cdot\br}\ket{j,\bR}$ used by the BSE,
+\end{itemize}
+and, for three codes that compute spin--orbit coupling (\soc) but do not export it, adds the \soc{} term itself.
+
+This manual describes every interface and its peculiarities (Sec.~\ref{sec:interfaces}), every command-line
+option, how the \soc{} term is built when the tool computes it (Sec.~\ref{sec:soc}), how the position matrix
+and the form factors are obtained (Secs.~\ref{sec:rmatrix} and \ref{sec:ff}), how to run the recipes
+(Sec.~\ref{sec:recipes}) and, last, the output files, which are the same for all interfaces
+(Sec.~\ref{sec:outputs}).
+
+\subsection{Summary of the interfaces}
+
+\begin{center}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+script & code & model & NP & SP & \soc & $\br$ matrix & form factors & route to $H(\bR)$\\
+\midrule
+\file{aims2wtb.py}      & FHI-aims             & S   & \checkmark & \checkmark & \checkmark$^a$ & --- & --- & $H(\bk)$ FT / real space$^a$\\
+\file{crystal2wtb.py}   & CRYSTAL              & S   & \checkmark & \checkmark & \checkmark$^b$ & --- & --- & real space\\
+\file{dftb2wtb.py}      & DFTB+                & S   & \checkmark & \checkmark & \checkmark$^c$ & \checkmark$^d$ & \checkmark$^d$ & real space\\
+\file{siesta2wtb.py}    & SIESTA (sisl)        & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
+\file{openmx2wtb.py}    & OpenMX               & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
+\file{abacus2wtb.py}    & ABACUS (LCAO)        & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
+\file{cp2k2wtb.py}      & CP2K                 & S   & \checkmark & \checkmark & ---        & \checkmark & \checkmark & real space\\
+\file{gaussian2wtb.py}  & Gaussian 16 (PBC)    & S   & \checkmark & \checkmark & ---        & \checkmark & \checkmark & real space\\
+\file{pyscf2wtb.py}     & PySCF (pbc)          & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & $H(\bk)$ FT\\
+\file{gpaw2wtb.py}      & GPAW (LCAO)          & S   & \checkmark & \checkmark & \checkmark$^e$ & \checkmark & \checkmark & $H(\bk)$ FT\\
+\file{yaehmop2wtb.py}   & YAeHMOP              & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & $H(\bk)$ FT\\
+\file{paoflow2wtb.py}   & QE + PAOFLOW         & W, S& \checkmark & ---        & in progress & centres & \checkmark & $H(\bk)$ FT\\
+\file{wannier2wtb.py}   & Wannier90            & W   & \checkmark & ---        & \checkmark & Wannier90's & \checkmark & real space\\
+\file{phonopy2wtb.py}   & phonopy              & W   & \multicolumn{3}{c}{phonons ($\omega^2$)} & --- & --- & real space\\
+\bottomrule
+\end{tabular}}
+\end{center}
+{\footnotesize $^a$ with the FHI-aims patch of this repository (\file{patches/fhi-aims}).
+$^b$ post-SCF \soc{} of the effective core potentials, \file{crystal2wtb-soc.py}.
+$^c$ on-site \soc{} of DFTB+, rebuilt from the \code{SpinOrbit} block.
+$^d$ needs the basis functions of the Slater--Koster set (\code{-{}-wfc}); approximate position matrix without them.
+$^e$ \soc{} of the PAW spheres on the LCAO basis (\code{-{}-soc}).
+Model S: non-orthogonal basis ($H$ and $S$, WanTiBEXOS \code{DFT= S}); W: orthogonal basis (\code{DFT= W}).}
+
+% ==================================================================
+\section{Installation and usage}
+% ==================================================================
+
+\subsection{Installation with \file{install.sh}}
+
+The recommended way is the installation script, which needs only conda (Miniforge, Miniconda or Anaconda; mamba is
+used if it is found):
+\begin{shell}
+git clone <repository> wtb_interfaces
+cd wtb_interfaces
+./install.sh                     # environment "wtb_interfaces" in the conda envs folder
+./install.sh -p /path/to/env     # or at a given prefix
+\end{shell}
+It
+\begin{enumerate}
+  \item creates a conda environment (conda-forge) with every dependency of the converters: numpy, scipy, sisl,
+        tabulate, phonopy, matplotlib, PySCF and GPAW with ASE; PAOFLOW and mpi4py on request;
+  \item downloads the GPAW PAW setups (with the dzp bases) into the environment;
+  \item copies the converters, the menu, the patches and this manual into \file{<env>/share/wtb\_interfaces} and writes
+        one command per converter, named after the script without \file{.py} (\code{aims2wtb}, \code{crystal2wtb-soc},
+        \code{siesta2wtb}, \dots, \code{wtb\_tbfile}), plus \code{wtb-interfaces} (the menu) and \code{wtb-python} (the
+        Python of the environment). The commands call the Python of the environment by its absolute path, so they work
+        from any folder with or without activating the environment;
+  \item makes \code{pyscf2wtb} and \code{gpaw2wtb} importable in that Python (a \file{.pth} file), for scripts that call
+        \code{pyscf2wtb.export(mf, ...)} or \code{gpaw2wtb.export(calc, ...)}: run them with \code{wtb-python};
+  \item if Environment Modules (or Lmod) is installed, writes a modulefile \code{wtb\_interfaces} in the first writable
+        folder of \code{MODULEPATH} (or \code{-{}-module-dir}; else in \file{<env>/share/modulefiles}, to be used with
+        \code{module use}). The module puts only the commands in the \code{PATH} (not the Python or the MPI of the
+        environment, so it does not conflict with other modules) and sets \code{GPAW\_SETUP\_PATH}.
+\end{enumerate}
+The commands are then available in any of three ways:
+\begin{shell}
+conda activate wtb_interfaces
+module load wtb_interfaces
+export PATH=<env>/share/wtb_interfaces/bin:$PATH
+\end{shell}
+Running \file{install.sh} again on an existing environment only reinstalls the converters, the commands and the module
+(after updating the repository); \code{-{}-recreate} rebuilds the environment. Options:
+
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.3\textwidth}>{\raggedright\arraybackslash}p{0.64\textwidth}@{}}
+\toprule
+option & what it does\\
+\midrule
+\code{-n}, \code{-{}-name NAME} & name of the environment [\code{wtb\_interfaces}]\\
+\code{-p}, \code{-{}-prefix DIR} & create the environment at \code{DIR} instead of by name\\
+\code{-{}-conda CMD} & conda, mamba or micromamba executable [mamba if found, else conda]\\
+\code{-{}-python X.Y} & Python version [3.12]\\
+\code{-{}-recreate} & remove and recreate an existing environment\\
+\code{-{}-no-pyscf} & skip PySCF (\file{pyscf2wtb.py} and \file{crystal2wtb-soc.py} will not work)\\
+\code{-{}-no-gpaw} & skip GPAW (\file{gpaw2wtb.py} will not work)\\
+\code{-{}-no-gpaw-data} & do not download the GPAW setups (set \code{GPAW\_SETUP\_PATH} yourself)\\
+\code{-{}-with-paoflow[=SRC]} & also install PAOFLOW and mpi4py (OpenMPI of conda-forge), from PyPI or from the source folder \code{SRC}\\
+\code{-{}-link-dir DIR} & also link the commands into \code{DIR} (e.g.\ \file{\textasciitilde/.local/bin})\\
+\code{-{}-module-dir DIR} & folder of the modulefile [first writable folder of \code{MODULEPATH}]\\
+\code{-{}-module-name NAME} & name of the module [\code{wtb\_interfaces}]\\
+\code{-{}-no-module} & do not write a modulefile\\
+\code{-{}-dry-run} & print the commands without running them\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Requirements (installation by hand)}
+
+Without the script, the converters need Python $\ge 3.8$ with numpy (and scipy for the quadratures and some form
+factors):
+\begin{shell}
+pip install -r requirements.txt
+\end{shell}
+Each interface then needs the Python packages of its code:
+\begin{itemize}
+  \item \file{siesta2wtb.py}: \textbf{sisl} ($\ge 0.14$);
+  \item \file{phonopy2wtb.py}: \textbf{phonopy};
+  \item \file{pyscf2wtb.py} and \file{crystal2wtb-soc.py}: \textbf{PySCF} ($\ge 2.6$ for the GTH \soc{} potentials);
+  \item \file{gpaw2wtb.py}: \textbf{GPAW} ($\ge 24$, new calculator API); it runs with GPAW's Python (\code{gpaw-python});
+  \item \file{paoflow2wtb.py}: \textbf{PAOFLOW} 3 with mpi4py; it runs in PAOFLOW's environment;
+  \item the others need only numpy (and scipy).
+\end{itemize}
+
+\subsection{Running a converter}
+
+After \file{install.sh} the converters are commands (\code{openmx2wtb mos2.scfout ...}); from the repository they are run
+as \code{python3 source/<script>.py}. Every script prints all of its options with \code{-{}-help}; they are also listed, with their defaults, at the
+end of each subsection of Sec.~\ref{sec:interfaces}. Examples:
+\begin{shell}
+python3 source/openmx2wtb.py mos2.scfout --rmatrix --formfactor --mesh 12 12 1
+python3 source/dftb2wtb.py --spin np --ham-s1 hamreal1.dat --overlap overreal.dat \
+        --lat lattice.dat --geo geo.gen --soc dftb_in.hsd
+python3 source/wannier2wtb.py mos2 --efermi -1.2
+\end{shell}
+
+\subsection{The interactive menu}
+
+\file{wtb\_interfaces.py} (``WANTIBEXOS TOOLS $|$ INTERFACE MANAGER'') asks for the parameters of an interface,
+builds the command line and runs it:
+\begin{shell}
+python3 wtb_interfaces.py
+\end{shell}
+It offers 15 entries: 1 FHI-aims, 2 CRYSTAL, 3 SIESTA, 4 DFTB+, 5 Quantum ESPRESSO (PAOFLOW), 6 Wannier90,
+7 YAeHMOP, 8 phonopy, 9 OpenMX, 10 CP2K, 11 ABACUS, 12 PySCF, 13 GPAW, 14 Gaussian 16, 15 CRYSTAL with the
+\soc{} of the ECPs. The scripts run with the \emph{same Python as the menu}, so start the menu with the Python
+that has the dependencies of the interface. PySCF and GPAW often live in their own Python; point the menu to
+them with
+\begin{shell}
+export WTB_PYSCF_PYTHON=/path/to/pyscf-python   # entries 12 and 15
+export WTB_GPAW_PYTHON=/path/to/gpaw-python     # entry 13
+\end{shell}
+
+% ==================================================================
+\section{Conventions common to all interfaces}\label{sec:conventions}
+% ==================================================================
+
+\subsection{Units, energy zero and calculation types}
+
+All energies are written in eV and all lengths in \ang. Unless an option says otherwise, the energy zero is
+the Fermi level of the run, or the middle of the gap for insulators: WanTiBEXOS counts the occupied bands from
+the Fermi level, so a zero placed at the valence-band maximum would make it see a metal. For a non-orthogonal
+basis the shift is applied as $H(\bR)-E_0\,S(\bR)$ (not $H-E_0$), and the Fermi level written in the header is
+then 0. Most interfaces accept \code{-{}-efermi} to choose $E_0$.
+
+The calculation \code{TYPE} (first line of the model file and suffix of the file names) is
+\begin{description}[font=\ttfamily]
+  \item[NP] spin unpolarized: $n\times n$ matrices;
+  \item[SP] spin polarized (collinear): $2n\times 2n$, spin-up block and spin-down block on the diagonal, zero
+        off-diagonal blocks;
+  \item[SOC] spinors: $2n\times 2n$, all spin-up functions, then all spin-down functions, with the
+        spin-flip blocks filled. Exception: Wannier90 models keep Wannier90's order (the two spin components of
+        each projection alternate).
+\end{description}
+
+\subsection{Phase convention and the Fourier transform}\label{sec:phase}
+
+The Bloch sums are taken over lattice vectors only (the ``tight-binding convention II'', no orbital positions
+in the phase):
+\begin{equation}
+  H_{ij}(\bk)=\sum_{\bR} e^{i\bk\cdot\bR}\,H_{ij}(\bR),\qquad
+  S_{ij}(\bk)=\sum_{\bR} e^{i\bk\cdot\bR}\,S_{ij}(\bR),\qquad
+  H_{ij}(\bR)=\bra{i,\mathbf 0}\hat H\ket{j,\bR},
+\end{equation}
+and the bands are the eigenvalues of the generalized problem $H(\bk)\,c=E\,S(\bk)\,c$. Hermiticity implies
+$H_{ji}(-\bR)=H_{ij}(\bR)^*$.
+
+Two families of interfaces exist:
+\begin{itemize}
+  \item \textbf{Real-space readers} (CRYSTAL, DFTB+, SIESTA, OpenMX, ABACUS, CP2K, Gaussian, FHI-aims with the
+        patch, Wannier90, phonopy): the code writes $H(\bR)$, $S(\bR)$ cell by cell, and the interface only
+        reorders, completes and converts them. No approximation is introduced.
+  \item \textbf{Fourier-transform interfaces} (FHI-aims without the patch, PySCF, GPAW, YAeHMOP, PAOFLOW): the
+        code gives $H(\bk)$, $S(\bk)$ on a full, $\Gamma$-centred mesh of $N=N_1N_2N_3$ points, and the
+        interface computes
+        \begin{equation}
+          H_{ij}(\bR)=\frac1N\sum_{\bk} e^{-i\bk\cdot\bR}\,H_{ij}(\bk).
+        \end{equation}
+        The result is exact only if the mesh resolves the range of the matrices: a mesh of $N_i$ points along
+        $\mathbf b_i$ distinguishes $N_i$ cells along $\mathbf a_i$, so the mesh must cover all cells where
+        $H$ and $S$ are non-zero (YAeHMOP: $N_i\ge 2r_i+1$ for the overlap radius $r_i$). For each pair of atoms
+        the interfaces take $\bR$ as the shortest image (Wigner--Seitz) in the supercell of the mesh. Where the
+        exact $S(\bR)$ can be computed (PySCF, GPAW), the interfaces print the difference between the Fourier
+        transformed and the exact overlap: this \emph{aliasing} measures whether the mesh is dense enough.
+        Time-reversal reduced meshes are completed with $H(-\bk)=H(\bk)^*$ (not valid for spinors; see GPAW).
+\end{itemize}
+
+\textbf{Code conventions handled by the interfaces.} Several codes refer the cell index of a matrix block to
+the atoms \emph{wrapped} into a reference cell different from the positions they print (FHI-aims: $(-\frac12,\frac12]$
+in fractional coordinates; CP2K: $[-\frac12,\frac12)$; DFTB+: the atoms folded into the cell). With integer
+shifts $\mathbf n_a$ of atom $a$, the block $(a,b)$ of the cell $\bR$ is moved to $\bR+\mathbf n_a-\mathbf n_b$.
+These shifts are gauge transformations: the bands do not see them, but the orbital positions, the position
+matrix and the form factors do. Each interface checks the result on the overlap (Sec.~\ref{sec:lm}).
+
+\subsection{Real spherical harmonics and orbital names}\label{sec:lm}
+
+Every \file{basis\_set-*} file uses the $(l,m)$ convention of sisl/SIESTA, $m=-l,\dots,l$:
+
+\begin{center}
+\small
+\begin{tabular}{@{}cccccccc@{}}
+\toprule
+$l$ & $m=-3$ & $m=-2$ & $m=-1$ & $m=0$ & $m=1$ & $m=2$ & $m=3$\\
+\midrule
+0 (s) &  &  &  & s &  &  & \\
+1 (p) &  &  & py & pz & px &  & \\
+2 (d) &  & dxy & dyz & dz2 & dxz & dx2-y2 & \\
+3 (f) & fy(3x2-y2) & fxyz & fyz2 & fz3 & fxz2 & fz(x2-y2) & fx(x2-3y2)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The last column of \file{basis\_set-*} is the name of the table (\code{l<l>m<m>} outside it). Codes with other
+orders or signs are converted:
+\begin{itemize}
+  \item \textbf{FHI-aims}: same order; the real harmonics carry the Condon--Shortley phase $(-1)^m$ for $m>0$
+        (px, dxz, fxz2, fx(x2-3y2) with the opposite sign). In the real-space route the interface flips the sign
+        of those orbitals in $H$, $S$ and the \soc{} matrices.
+  \item \textbf{ABACUS}: order $m=0,1,-1,2,-2,\dots$ and harmonics $(-1)^m$ times the usual ones: the sign of
+        the odd-$m$ orbitals is flipped (in $H$, $S$, $\br$ and the form factors); the order of ABACUS is kept
+        and named.
+  \item \textbf{OpenMX}: its own order (p: px py pz; d: dz2 dx2-y2 dxy dxz dyz; f: fz3 fxz2 fyz2 fz(x2-y2) fxyz
+        fx(x2-3y2) fy(3x2-y2)), all with positive Cartesian sign: kept and named.
+  \item \textbf{CRYSTAL}: S: s; SP: s px py pz; P: px py pz; D: dz2 dxz dyz dx2-y2 dxy; F: fz3 fxz2 fyz2
+        fz(x2-y2) fxyz fx(x2-3y2) fy(3x2-y2): kept and named.
+  \item \textbf{Quantum ESPRESSO/PAOFLOW}: $m=1..2l+1$ of QE (p: pz, $-$px, $-$py; d: dz2, $-$dxz, $-$dyz,
+        dx2-y2, dxy): the matrices stay in PAOFLOW's orbitals, the basis file gives the name without the sign.
+  \item \textbf{SIESTA, DFTB+, CP2K, GPAW, PySCF}: already the sisl convention (PySCF: p in the order x y z).
+\end{itemize}
+Where possible the names were verified on the overlap: for an s orbital on atom A and the functions of a shell
+on atom B, $\langle s_A|\phi^{B}_{lm}\rangle$ is proportional to the real harmonic $Y_{lm}$ evaluated along the
+bond direction, and the correlation over all pairs is 1.000000 in the tests.
+
+\subsection{Order of the elements in the text files}
+
+In the text model files of \code{DFT= S} the row index $i$ runs fastest (for each $\bR$: for $j$: for $i$), the
+order in which WanTiBEXOS reads them (it skips the $i$, $j$ columns). In the opposite order WanTiBEXOS would
+receive $H(\bR)^T$, harmless for real $H$ but equivalent to $H(\bk)^*$ with \soc.
+
+% ==================================================================
+\section{The interfaces}\label{sec:interfaces}
+% ==================================================================
+
+Each subsection says what the code must write, what the interface reads and does, the peculiarities of the
+code, the validation, and lists every option (generated from the \code{argparse} parser of the script, so the
+same text as \code{-{}-help}; defaults in brackets).
+
+% ------------------------------------------------------------------
+\subsection{FHI-aims --- \file{aims2wtb.py}}
+% ------------------------------------------------------------------
+
+FHI-aims (numeric atom-centred orbitals) has two routes, selected by the mode option.
+
+\textbf{Without the patch (\code{-{}-kpoints}, \code{-{}-wtb}; NP and SP).} FHI-aims as distributed writes the
+Hamiltonian and the overlap only in reciprocal space, and only at the k points you ask for. The interface
+\begin{enumerate}
+  \item writes a Monkhorst--Pack mesh as \code{output band} lines for \file{control.in} (\code{-{}-kpoints
+        -{}-nk N1 N2 N3 [-{}-shift]}, file \file{k-points\_for\_FHI.dat}); even $N_i$ are raised to $N_i+1$
+        (the transform needs an odd mesh);
+  \item FHI-aims writes \file{KS\_hamiltonian\_matrix.band\_<i>.kpt\_1.out} and \file{KS\_overlap\_matrix...}
+        at each point (\code{output hamiltonian\_matrix}, \code{output overlap\_matrix});
+  \item \code{-{}-wtb} with the same \code{-{}-nk} and \code{-{}-shift} Fourier transforms them and writes
+        \file{fhi\_tb.ham} and \file{basis\_set-NP/SP}.
+\end{enumerate}
+The range of $H(\bR)$ is the supercell of that mesh (Sec.~\ref{sec:phase}). FHI-aims does not print the \soc{}
+term, so this route is scalar-relativistic.
+
+\textbf{With the patch (\code{-{}-realspace}; NP, SP, \soc).} FHI-aims computes the \soc{} matrix in real space but
+never writes it. The patch \file{patches/fhi-aims} adds the keyword \code{output realspace\_hs\_soc}, which writes
+$H(\bR)$, $S(\bR)$ and the three components $\Pi_c(\bR)$ of the \soc{} operator for every cell to
+\file{realspace-hs-soc.out} (Sec.~\ref{sec:soc-aims}). No mesh and no transform are needed. The interface
+completes the other triangle ($H$, $S$ symmetric, $\Pi$ antisymmetric), applies the wrapping of the atoms into
+$(-\frac12,\frac12]$ and the Condon--Shortley signs, and writes \file{aims-SOC.dat} (or \file{aims-NP/SP.dat}
+with \code{-{}-no-soc}). The energy zero is the midgap (or Fermi level) of a k mesh filled with the electrons of
+\file{aims.out}.
+
+\textbf{Basis file.} Built from \file{control.in} (radial functions of each species: \code{valence},
+\code{ionic}, \code{hydro}, \code{confined}, \code{sto}, \code{gaussian}; \code{for\_aux} and \code{ion\_occ} do
+not count) and \file{geometry.in}, in the order of FHI-aims: atom by atom; $l=0,1,2,\dots$; the radial
+functions of that $l$; $m=-l..l$. FHI-aims sorts the radial functions of one $l$ by their cutoff radius, so
+the file gives the right $l$ and $m$ but not which radial function each one is. If FHI-aims removed nearly
+dependent functions and the count does not match, the basis file is skipped with a warning.
+
+\textbf{Peculiarities.} FHI-aims applies \soc{} in second variation on the computed states: to compare with its
+own \soc{} bands use \code{calculate\_all\_eigenstates}. The bands FHI-aims prints for periodic systems are shifted
+by a constant (its potential reference): align them at one k point. No position matrix or form factors.
+
+\textbf{Validation.} MoS$_2$: \soc{} and scalar bands of the real-space model equal to FHI-aims' within
+$1.3\times10^{-6}$ eV; spin splitting at K 0.1460 eV (FHI-aims 0.1459 eV).
+
+\options{aims2wtb}
+
+% ------------------------------------------------------------------
+\subsection{CRYSTAL --- \file{crystal2wtb.py} and \file{crystal2wtb-soc.py}}
+% ------------------------------------------------------------------
+
+CRYSTAL (Gaussian basis) prints the Fock/Kohn--Sham and overlap matrices of every cell in the output of the
+properties program (\code{PRINTOUT} with \code{FGRED} and \code{OVERLAP}; \code{BASISSET} prints the
+\code{LOCAL ATOMIC FUNCTIONS BASIS SET} table that gives the basis file).
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item CRYSTAL prints only the lower triangle $L(\bR)$ of each cell. The full matrices are
+        $X(\bR)=L(\bR)+L(-\bR)^T-\mathrm{diag}$; cells printed without their partner $-\bR$ are discarded with a
+        warning.
+  \item 5 significant digits are printed: bands accurate to $\sim10^{-3}$ eV.
+  \item SP: $\alpha$ and $\beta$ Fock matrices in blocks (\code{-{}-type AUTO} detects them).
+  \item Shell orders S, SP, P and D verified on the overlap of h-BN; F is the documented order of CRYSTAL (not
+        verified against data); G shells are not handled (the basis file is skipped with a warning).
+  \item Use the serial \code{properties}: the parallel \code{Pproperties} interleaves the printout of the matrices.
+\end{itemize}
+
+\textbf{\soc{} (\file{crystal2wtb-soc.py}).} CRYSTAL23 has a two-component SCF (\code{TWOCOMPON}) but never prints
+the \soc{} term. \file{crystal2wtb-soc.py} reads the scalar matrices of a one-component run plus the
+\file{.d12} input, whose ECPs carry a spin--orbit part (\code{INPSOC}), and adds the \soc{} of the ECPs computed
+with PySCF (Sec.~\ref{sec:soc-crystal}). It runs with a Python that has PySCF and prints the check of the basis
+(overlap of PySCF's basis against CRYSTAL's $S(\bR)$). The scalar run must be unrestricted (\code{SPIN}) and
+without symmetry (\code{SYMMREMO}) if it is to be compared with CRYSTAL's own second-variational \soc{}
+(\code{TWOCOMPON SOC 2NDVARIAT}).
+
+\textbf{Validation.} MoS$_2$: scalar bands within $5\times10^{-4}$ eV; \soc{} bands against CRYSTAL's
+\code{2NDVARIAT} within $1.8\times10^{-3}$ eV (the 5 printed digits), splitting at K 0.1019 vs 0.1020 eV.
+
+\options{crystal2wtb}
+\options{crystal2wtb-soc}
+
+% ------------------------------------------------------------------
+\subsection{DFTB+ --- \file{dftb2wtb.py}}
+% ------------------------------------------------------------------
+
+DFTB+ writes the real-space Hamiltonian and overlap with \code{WriteRealHS = Yes}: \file{hamreal1.dat}
+(\file{hamreal2.dat} for the second spin) and \file{overreal.dat}, in atomic units; the lattice vectors are
+given in a small text file (\code{-{}-lat}) and the geometry in the \file{.gen} file.
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item DFTB+ writes each pair of atoms once (half neighbour list): the interface completes
+        $X_{ba}(-\bR)=X_{ab}(\bR)^T$.
+  \item The cells of DFTB+ refer to the atoms folded into the cell: the block $(a,b)$ of $\bR$ is moved to
+        $\bR+\mathbf n_a-\mathbf n_b$ using the geometry.
+  \item Output in eV (the files of DFTB+ are in Hartree).
+  \item The $H$ written by \code{WriteRealHS} is the one of the \emph{first} SCC iteration (input charges). For the
+        converged $H$, rerun with \code{ReadInitialCharges = Yes} from the converged charges.
+  \item Basis: minimal, one shell per $l$ in increasing $l$ (\code{NORB} 1/4/9/16 in the header of
+        \file{hamreal1.dat}); $m=-l..l$ in the sisl order; verified on the Ti--S overlap of TiS$_2$.
+\end{itemize}
+
+\textbf{\soc{} (\code{-{}-soc dftb\_in.hsd}).} DFTB+ refuses to write the real-space $H$ of a \soc{} run, but its
+\soc{} is on-site: the interface adds it to the scalar $H(\bR)$ (Sec.~\ref{sec:soc-dftb}).
+
+\textbf{Position matrix and form factors.} The \file{.skf} files do not contain the basis functions.
+\code{-{}-rmatrix mulliken} gives the approximation $X_{ij}(\bR)=\frac12(\boldsymbol\tau_i+\boldsymbol\tau_j+\bR)
+S_{ij}(\bR)$, which misses the on-site dipoles. \code{-{}-rmatrix wfc} and \code{-{}-formfactor} are exact with the
+basis functions of the set (\code{-{}-wfc}: the radial grids of sktwocnt, or a waveplot \file{wfc.<set>.hsd});
+their overlap is checked against DFTB+'s $S(\bR)$.
+
+\textbf{Validation.} MoS$_2$ with \soc, non-SCC: bands equal to DFTB+'s \file{band.out} within $5\times10^{-4}$ eV
+(the 3 digits printed) for \code{Dual = Yes} and \code{No}; SCC: 0.011 eV from DFTB+'s self-consistent \soc{}
+(splitting at K 0.131 vs 0.130 eV).
+
+\options{dftb2wtb}
+
+% ------------------------------------------------------------------
+\subsection{SIESTA --- \file{siesta2wtb.py}}
+% ------------------------------------------------------------------
+
+SIESTA (numerical atomic orbitals) saves $H(\bR)$ and $S(\bR)$ of every cell in the \file{.HSX} file
+(\code{SaveHS true}). \file{siesta2wtb.py} reads it with \textbf{sisl} from the \file{.fdf} of the run.
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item All spin types: unpolarized (\code{NP}), polarized (\code{SP}), non-collinear and spin--orbit
+        (\code{SOC}), read from the run.
+  \item The model is written by default in the binary layout \code{WTBTB001} (\file{tb-<type>.bin}, read with
+        \code{PARAMS\_FORMAT= "binary"}); \code{-{}-format text} writes \file{tb-<type>.dat}. The binary file holds
+        only the non-zero elements, in single precision (the precision of the HSX itself).
+  \item The geometry of the HSX has no radial functions; the interface takes the atoms of the \file{.fdf}, with the
+        basis of the \file{*.ion.xml} files written by SIESTA next to the run. These files are required by
+        \code{-{}-rmatrix} and \code{-{}-formfactor}.
+  \item The output files go to the current folder; the names use lowercase \code{sp}/\code{soc}.
+  \item The script also writes \file{system-info-<type>.txt} (what sisl read).
+\end{itemize}
+
+\textbf{Validation.} Sn$_3$O$_4$: binary model; overlap of the quadrature against SIESTA's $S$; $F(\bR;0)$ against $S$.
+
+\options{siesta2wtb}
+
+% ------------------------------------------------------------------
+\subsection{OpenMX --- \file{openmx2wtb.py}}
+% ------------------------------------------------------------------
+
+OpenMX 3.9/4.0 writes the binary \file{.scfout} with \code{HS.fileout on}: blocks atom $\times$ neighbour of $H$ and
+$S$ (Hartree), the position integrals \code{OLPpo}, and the input file appended at the end.
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item $H_{ij}(\bR)=\bra{i,0}\hat H\ket{j,\bR}$ with $\bR$ = \code{atv\_ijk[ncn]}. With \soc:
+        $H_{\uparrow\uparrow}$ = Hks0 + i\,iHks0, $H_{\downarrow\downarrow}$ = Hks1 + i\,iHks1,
+        $H_{\uparrow\downarrow}$ = Hks2 + i(Hks3 + iHks2), as in OpenMX's \file{Band\_DFT\_NonCol.c}.
+  \item The file holds $H-\mu S$ with $\mu$ the chemical potential of the run.
+  \item The basis is read from the appended input (\code{Definition.of.Atomic.Species}, e.g.
+        \code{Mo7.0-s2p1d1f1}); orbitals in the order of \file{Get\_Orbitals.c} (atom; $l$; zetas; $m$ in
+        OpenMX's order). Orbital optimization (\code{Orbital.Opt}) and g shells are not supported for the basis
+        file and the form factors.
+  \item \soc{} needs fully relativistic pseudopotentials (\code{*\_PBE19.vps} of \code{DFT\_DATA19}).
+  \item \code{-{}-formfactor} reads the radial functions of the \file{.pao} files (\code{DATA.PATH} of the input,
+        else \code{\$OPENMX\_DATA}, or \code{-{}-pao-dir}); needs scipy.
+\end{itemize}
+
+\textbf{Validation.} Bands equal to OpenMX's \file{.Band} within $\sim10^{-8}$ eV in NP, SP and \soc; names verified
+on the overlap including f; $F(\bR;0)$ against OpenMX's \code{OLP} within $3\times10^{-5}$.
+
+\options{openmx2wtb}
+
+% ------------------------------------------------------------------
+\subsection{ABACUS --- \file{abacus2wtb.py}}
+% ------------------------------------------------------------------
+
+ABACUS 3.x in LCAO mode writes sparse CSR matrices: \code{out\_mat\_hs2 1 12} gives
+\file{data-HR-sparse\_SPIN*.csr} and \file{data-SR-sparse\_SPIN*.csr} (Ry, 12 digits), \code{out\_mat\_r 1} gives
+\file{data-rR-sparse.csr} (bohr). The interface reads them from the folder of the run, together with
+\file{STRU} (exact cell and positions), \file{INPUT} and the \file{.orb} files (shells).
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item The images refer to the positions of \file{STRU} (no wrapping).
+  \item Harmonics $(-1)^m$ times the usual ones: the odd-$m$ orbitals change sign in $H$, $S$, $\br$ and the form
+        factors (Sec.~\ref{sec:lm}).
+  \item \soc{} (\code{nspin 4}, \code{lspinorb 1}): ABACUS interleaves the spin of each orbital (spin is the
+        innermost index); the interface reorders into spin blocks. The \code{data-rR} of a spinor run has
+        dimension $2n$; its $\uparrow\uparrow$ block is used.
+  \item \soc{} needs fully relativistic pseudopotentials and orbitals made for them.
+\end{itemize}
+
+\textbf{Validation.} GaAs NP (with an As at $\frac34$), Fe bcc SP (with f), GaAs \soc: bands against
+\file{istate.info} within $8\times10^{-5}$ eV, names 1.000000, translation relation of $\br$ within
+$10^{-7}$ \ang, $F(\bR;0)$ against $S$ within $2.4\times10^{-5}$.
+
+\options{abacus2wtb}
+
+% ------------------------------------------------------------------
+\subsection{CP2K --- \file{cp2k2wtb.py}}
+% ------------------------------------------------------------------
+
+CP2K (Quickstep, Gaussian basis) writes the Kohn--Sham and overlap matrices of every periodic image as CSR files
+with \code{\&KS\_CSR\_WRITE} and \code{\&S\_CSR\_WRITE} with \code{REAL\_SPACE T}, \emph{only in k-point runs}
+(without \code{\&KPOINTS} the matrix is summed over the images). The interface reads the log (cell, atoms, the
+basis of each species from \code{BASIS SET INFORMATION}, the table \code{KS CSR write| N periodic images}) and the
+CSR files next to it.
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item The images refer to the positions wrapped into $[-\frac12,\frac12)$ (CP2K's \code{pbc}): the block
+        $(a,b)$ of image $\bR$ is moved to $\bR+\mathbf n_a-\mathbf n_b$. The bands do not detect this (for real
+        $H$, $\bR\leftrightarrow-\bR$ gives $H(\bk)^*$), the overlap check does.
+  \item Orbitals: atom, set, shell, $m=-l..l$ (CP2K's \code{sgf\_symbol}, already the sisl order).
+  \item Writing the CSR files is slow with many images (thousands of files): keep the vacuum moderate.
+  \item \textbf{No \soc}: CP2K has \soc{} only after the SCF (band structure, GW, TDDFPT) and writes only the
+        eigenvalues, never the Hamiltonian.
+  \item \code{-{}-rmatrix} and \code{-{}-formfactor} use the basis file of the run (\code{BASIS\_SET\_FILE\_NAME},
+        next to the log or in \code{\$CP2K\_DATA\_DIR}) in full precision. The diffuse MOLOPT functions have
+        tails up to $\sim10$ \ang: the form factors take minutes.
+\end{itemize}
+
+\textbf{Validation.} MoS$_2$ (DZVP-MOLOPT-SR with f): bands against CP2K's \code{\&BAND\_STRUCTURE} within
+$2.4\times10^{-5}$ eV; $S$ of the quadrature against CP2K's within $10^{-8}$; $F(\bR;0)$ against $S$ $1.3\times10^{-5}$.
+
+\options{cp2k2wtb}
+
+% ------------------------------------------------------------------
+\subsection{Gaussian 16 (PBC) --- \file{gaussian2wtb.py}}
+% ------------------------------------------------------------------
+
+Gaussian's periodic DFT keeps the Fock matrix of every cell in the checkpoint file. The interface reads
+\begin{itemize}
+  \item the formatted checkpoint (\code{formchk RUN.chk RUN.fchk}): Fock matrix of every cell in full precision
+        (\code{Alpha/Beta Fock matrix}, one lower triangle per cell), the cell list (\code{Integer PBC data}) and
+        the basis;
+  \item the log made with \code{iop(3/33=4)}, which prints \code{*** Overlap ***} of every cell and the table
+        \code{PBC matrix indices} (6 significant digits).
+\end{itemize}
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item Full matrices: $H(\bR)$ = triangle($\bR$) + triangle($-\bR$)$^T$ $-$ diag.
+  \item \code{-{}-overlap quadrature} rebuilds $S(\bR)$ exactly from the basis of the \file{.fchk} (bipolar
+        quadrature; checked against the log), which removes the error of the 6 printed digits; it needs
+        spherical functions (\code{5D 7F}).
+  \item The orbital names come from the shell types of the \file{.fchk} (\code{pop=full} does not print them in
+        PBC); Gaussian's order d0 d+1 d-1 d+2 d-2 and p x y z is converted.
+  \item Gaussian does not give the Fermi level of a mesh: the interface fills a k mesh (\code{-{}-fermi-mesh}) with
+        the electrons of the run; for 1D/2D systems it adds \code{-{}-vacuum} to the extent of the atoms to build
+        the WanTiBEXOS cell.
+  \item The log is large (every cell's overlap). \textbf{No \soc}: Gaussian has no \soc{} in periodic DFT.
+  \item Form factors by bipolar quadrature, not on a grid: all-electron core functions are too compact for a grid
+        (Sec.~\ref{sec:ff}).
+\end{itemize}
+
+\textbf{Validation.} h-BN (NP) and an H chain (SP): $\Gamma$ eigenvalues equal to the orbital energies of the
+\file{.fchk} within $3\times10^{-4}$ eV with the overlap of the log and $1.2\times10^{-6}$ eV with
+\code{-{}-overlap quadrature}.
+
+\options{gaussian2wtb}
+
+% ------------------------------------------------------------------
+\subsection{PySCF --- \file{pyscf2wtb.py}}
+% ------------------------------------------------------------------
+
+PySCF's periodic code (\code{pyscf.pbc}, Gaussian basis) gives the Kohn--Sham matrix of each k point through its
+Python API. The interface works in two ways:
+\begin{shell}
+# in the user's script, right after the SCF
+import pyscf2wtb
+pyscf2wtb.export(mf, outdir=".", name="pyscf", rmatrix=True, formfactor=(6, 6, 1))
+\end{shell}
+or from the chkfile of a converged run (the Fock matrix is rebuilt once from the saved density, so the
+functional must be given):
+\begin{shell}
+pyscf-python pyscf2wtb.py run.chk --xc pbe --rmatrix
+\end{shell}
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item \code{KRKS}/\code{KRHF} $\to$ NP, \code{KUKS}/\code{KUHF} $\to$ SP, \code{KGKS}/\code{KGHF} $\to$ \soc{}
+        (two-component: X2C with \code{.x2c1e()} and an all-electron basis, or the spin--orbit part of the GTH
+        pseudopotentials, \code{cell.pseudo = "gth-pbe-soc"} and \code{mf.with\_soc = True}).
+  \item The SCF must use a full $\Gamma$-centred mesh (\code{cell.make\_kpts(mesh)}, no k symmetry); $H(\bR)$ is
+        its Fourier transform. $S(\bR)$ is computed exactly, and the aliasing $\max|S_\mathrm{FT}-S|$ is printed
+        (diffuse bases need dense meshes).
+  \item The chkfile route does not keep \code{with\_soc}: use the script route for the GTH \soc.
+  \item Position matrix analytic (\code{int1e\_r}); form factors by the analytic Fourier transform of the
+        Gaussian pairs (\code{pyscf.gto.ft\_ao}) or on a grid.
+  \item Cartesian bases (\code{cell.cart = True}) are not supported.
+\end{itemize}
+
+\textbf{Validation.} Si (NP), an H chain (SP) and an H chain with \soc{} (X2C).
+
+\options{pyscf2wtb}
+
+% ------------------------------------------------------------------
+\subsection{GPAW (LCAO) --- \file{gpaw2wtb.py}}
+% ------------------------------------------------------------------
+
+In LCAO mode GPAW gives $H(\bk)$ (eV) and $S(\bk)$ in its atomic basis on the k points of the run. The interface
+reads a \file{.gpw} file (\code{gpaw-python gpaw2wtb.py run.gpw}) or is called in the script
+(\code{gpaw2wtb.export(calc, ...)}) and Fourier transforms them.
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item Run with \code{symmetry=\{"point\_group": False\}}: only time reversal is used, and the mesh is completed
+        with $H(-\bk)=H(\bk)^*$. Use a $\Gamma$-centred mesh large enough for the range of the basis (the aliasing
+        is printed).
+  \item Orbitals: atom; basis functions in the order of the basis file (dzp: s, p, s$'$, p$'$, d); $m=-l..l$ in the
+        sisl convention.
+  \item GPAW's overlap includes the PAW correction, $S=S_0+P^\dagger\Delta O P$. The position matrix and form factors
+        are those of the pseudo basis functions (quadrature/grid of the radial functions
+        \code{setup.basis.bf\_j}), checked against $S_0$; \code{-{}-paw-correction} adds the PAW correction to the
+        position matrix.
+  \item \soc{} (\code{-{}-soc}, spin-unpolarized runs): the PAW-sphere \soc{} of GPAW on the LCAO basis
+        (Sec.~\ref{sec:soc-gpaw}). It needs the projections of all k points in one process: run serially, or call
+        \code{export} in the script.
+\end{itemize}
+
+\textbf{Validation.} Si (dzp): bands off the mesh equal to GPAW's within $4\times10^{-13}$ eV. MoS$_2$ with \soc:
+eigenvalues on the mesh equal to GPAW's \code{soc\_eigenstates} within $4.2\times10^{-5}$ eV.
+
+\options{gpaw2wtb}
+
+% ------------------------------------------------------------------
+\subsection{YAeHMOP --- \file{yaehmop2wtb.py}}
+% ------------------------------------------------------------------
+
+YAeHMOP (extended H\"uckel, Slater orbitals) writes $H(\bk)$ and $S(\bk)$ (\code{Dump Hamil},
+\code{Dump Overlap}: binary \file{RUN.bind.HAM} and \file{RUN.bind.OV}) on the points of its \code{K points}
+block. The interface is given the \file{.bind} input and finds the outputs next to it.
+
+\textbf{Rules for the \code{K points} block.}
+\begin{enumerate}
+  \item A full $\Gamma$-centred mesh $k=(i/N_1,j/N_2,l/N_3)$, not reduced by symmetry, all weights 1.
+  \item $N_i\ge 2r_i+1$, $r_i$ the overlap radius of the \code{Lattice} block (YAeHMOP stops its lattice sums
+        there, so the transform is exact); with fewer points the script stops.
+  \item 12 or more decimals (YAeHMOP uses the numbers as written); with 6--8 decimals the result is good only to
+        $\sim10^{-5}$ eV and a warning is printed.
+\end{enumerate}
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item NP, SP (\code{-{}-parm-up}/\code{-{}-parm-down} runs: \file{RUN\_up.bind.*}, \file{RUN\_down.bind.*}) and
+        \soc{} (\code{yaehmop -{}-soc}).
+  \item Energy zero: midgap of the mesh (YAeHMOP puts $E_F$ at the valence-band top); \code{Average Properties}
+        and the electron count must be in the input.
+  \item Self-check: $H(\bk)$, $S(\bk)$ rebuilt on the mesh from $H(\bR)$, $S(\bR)$ (error $\sim10^{-13}$).
+  \item \code{-{}-rmatrix} and \code{-{}-formfactor} integrate the Slater orbitals; \code{-{}-params} gives the
+        exponents in full precision (the \file{.out} prints 4 decimals).
+\end{itemize}
+
+\textbf{Validation.} MoS$_2$ with \soc{} (recipe): gap 2.268106 eV (YAeHMOP 2.268108), splitting at K 165.0 meV.
+
+\options{yaehmop2wtb}
+
+% ------------------------------------------------------------------
+\subsection{Quantum ESPRESSO + PAOFLOW --- \file{paoflow2wtb.py}}
+% ------------------------------------------------------------------
+
+PAOFLOW projects the Kohn--Sham states of a pw.x run onto pseudo-atomic orbitals (PAO), keeps the well
+projected states (projectability $\ge$ \code{-{}-pthr}), builds $H(\bk)$ on the full grid of the nscf run and
+Fourier transforms it. \file{paoflow2wtb.py} runs PAOFLOW on the save directory and writes the model in both
+forms WanTiBEXOS reads:
+\begin{itemize}
+  \item \file{<seed>-NP.dat}: orthogonal (L\"owdin) basis, \code{DFT= W};
+  \item \file{tb-NP.dat} with \file{basis\_set-NP}: \code{DFT= S} with $S(\bR)=\delta_{\bR0}\,\mathbb 1$;
+\end{itemize}
+plus \file{<seed>\_r.dat} (the orbital centres on the diagonal of $\bR=0$) and \file{<seed>-info.txt}
+(projectability and checks).
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item Run the nscf on the full grid (\code{nosym}, \code{noinv}) with enough empty bands for the projectability
+        filter.
+  \item \code{-{}-configuration}: \code{minimal} (the pseudo-wavefunctions of the UPF files), \code{standard} or
+        \code{extended} (PAOFLOW's BASIS library).
+  \item Runs in PAOFLOW's environment (own MPI); \code{-{}-npool} parallelizes over k.
+  \item Orbitals in QE's numbering, named as in Sec.~\ref{sec:lm}.
+  \item \soc: in progress (fully relativistic pw.x run, PAOFLOW's \code{j\_to\_lm\_hamiltonian}, spin blocks).
+\end{itemize}
+
+\textbf{Validation.} Si: $H(\bk)$ equal to PAOFLOW's and bands equal to pw.x's.
+
+\options{paoflow2wtb}
+
+% ------------------------------------------------------------------
+\subsection{Wannier90 --- \file{wannier2wtb.py}}
+% ------------------------------------------------------------------
+
+Wannier90 writes the Hamiltonian of the Wannier functions, \file{seedname\_hr.dat}, in an orthogonal basis.
+\file{wannier2wtb.py} adds the WanTiBEXOS header (\code{DFT= W}) and writes \file{basis\_set-<TYPE>} from the
+projections and centres of \file{seedname.wout}; \file{seedname\_r.dat} (\code{write\_rmn = .true.}) is
+Wannier90's own position matrix, used as it is.
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item Spinor models (\code{spinors = true}): type \code{SOC}, read from \code{spinor\_projections} of
+        \file{seedname.nnkp} or \code{spinors} of \file{seedname.win} (\code{-{}-type} forces it). Wannier90
+        alternates the spin per projection, and the basis file follows that order.
+  \item The \code{mr} of the Wannier90 projections is converted to the $(l,m)$ convention of Sec.~\ref{sec:lm}.
+  \item No SP models; the \code{use\_ws\_distance} corrections are not applied.
+  \item \code{-{}-formfactor} integrates the Wannier functions plotted by Wannier90 (\code{wannier\_plot},
+        \code{xcrysden}, \code{wannier\_plot\_mode = crystal}, a supercell that holds every function); real
+        Wannier functions only.
+\end{itemize}
+
+\textbf{Validation.} GaAs (spinless and spinor).
+
+\options{wannier2wtb}
+
+% ------------------------------------------------------------------
+\subsection{phonopy --- \file{phonopy2wtb.py}}
+% ------------------------------------------------------------------
+
+\file{phonopy2wtb.py} writes the dynamical matrix of phonopy as an orthogonal ``Hamiltonian'', so that WanTiBEXOS
+treats the phonons as a tight-binding model whose eigenvalues are $\omega^2$:
+\begin{equation}
+  D_{(i\alpha),(j\beta)}(\bR)=\frac{\Phi_{\alpha\beta}(i\,\mathbf 0;\,j\,\bR)}{\sqrt{M_iM_j}},\qquad
+  D(\mathbf q)=\sum_{\bR}e^{i\mathbf q\cdot\bR}D(\bR),
+\end{equation}
+with a basis of $3N_\mathrm{atoms}$ elements (atom $\times$ Cartesian direction). It reads only a structure file
+(\file{phonopy.yaml} or \file{phonopy\_disp.yaml}) and \file{FORCE\_CONSTANTS} (\code{-{}-fc}) or
+\file{FORCE\_SETS} (\code{-{}-fs}).
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item Images of the supercell at the same distance (phonopy's minimum-image multiplicity) are written as
+        separate $\bR$ with weight $1/\text{multiplicity}$, which reproduces phonopy's $D(\mathbf q)$ exactly.
+  \item $D(-\bR)=D(\bR)^T$ is imposed by averaging (\code{-{}-no-hermitize} to switch it off).
+  \item The non-analytical (LO--TO) correction is not included.
+  \item In WanTiBEXOS set \code{NOCPF= 3} (the Fermi level is 0 and $\omega^2\ge0$, so it cannot count the
+        ``occupied'' bands); its band output is $\omega^2$ minus the maximum of branch \code{NOCPF}.
+  \item No basis-set file in the $(l,m)$ format: \file{basis\_phonon.dat} lists species, mass, position and
+        Cartesian component.
+\end{itemize}
+
+\textbf{Validation.} MoS$_2$ (4$\times$4$\times$1): WanTiBEXOS reproduces phonopy within $10^{-4}$ THz$^2$
+($1.6\times10^{-3}$ THz in $\omega$).
+
+\options{phonopy2wtb}
+
+% ==================================================================
+\section{Spin--orbit coupling computed by the tools}\label{sec:soc}
+% ==================================================================
+
+Most interfaces read the \soc{} Hamiltonian that the code itself built (SIESTA, OpenMX, ABACUS, PySCF, Wannier90,
+YAeHMOP). For three codes the \soc{} term is computed or assembled by the interface, and for FHI-aims it is
+exported by a patch. In all cases the result is a spinor model
+\begin{equation}
+  H^{\soc}(\bR)=\begin{pmatrix} H^{\uparrow\uparrow}(\bR) & H^{\uparrow\downarrow}(\bR)\\
+                                 H^{\downarrow\uparrow}(\bR) & H^{\downarrow\downarrow}(\bR)\end{pmatrix},\qquad
+  S^{\soc}(\bR)=\begin{pmatrix} S(\bR) & 0\\ 0 & S(\bR)\end{pmatrix},
+\end{equation}
+written as type \code{SOC} (spin-up block first). Unless stated, the \soc{} is added to a scalar Hamiltonian
+converged without it: it is a \emph{post-SCF} (second-variational) treatment, in which the density does not
+feel the \soc. The interfaces apply it in the full basis (not only on a set of computed states).
+
+\subsection{DFTB+: on-site $\xi\,\mathbf L\cdot\mathbf S$}\label{sec:soc-dftb}
+
+DFTB+ does not write the real-space $H$ of a \soc{} run (\code{WriteRealHS} aborts for four-component $H$), but its
+\soc{} is purely on-site. \code{-{}-soc dftb\_in.hsd} reads the \code{SpinOrbit} block (the constants $\xi_{l}$ of
+each shell of each species, Hartree unless \code{[eV]}; \code{Dual}, default Yes) and rebuilds the term of
+DFTB+'s \code{addOnsiteSpinOrbitHam}:
+\begin{equation}
+  V=\sum_{\text{shells}}\frac{\xi_l}{2}
+  \begin{pmatrix} L_z & L_- \\ L_+ & -L_z\end{pmatrix},
+\end{equation}
+with $\mathbf L$ in the real harmonics of DFTB+ (a copy of its \code{getLOperators}), block diagonal in the shells
+of each atom. With \code{Dual = Yes} (the Mulliken-like dual form of DFTB+) the term enters through the overlap,
+\begin{equation}
+  H^{\soc}(\bR)=H(\bR)\otimes\mathbb 1_2+\tfrac12\big[V\,S(\bR)+S(\bR)\,V\big],
+\end{equation}
+and with \code{Dual = No} only the on-site block ($\bR=0$, same atom) receives $V$. The scalar run is given with
+\code{-{}-spin np} and the geometry with \code{-{}-geo}. Differences from DFTB+'s own \soc{} run come only from
+self-consistency (its \soc{} SCC run includes the \soc{} in the charges): 0.011 eV in MoS$_2$.
+
+\subsection{CRYSTAL: spin--orbit part of the effective core potentials}\label{sec:soc-crystal}
+
+With relativistic ECPs (e.g.\ Stuttgart ECP28MDF for Mo) the spin--orbit coupling of the valence electrons is
+represented by the spin--orbit part of the ECP,
+\begin{equation}
+  W_{\soc}=\sum_A\sum_{l}U^{\soc}_{lA}(r_A)\,P_{lA}\,(\mathbf L\cdot\mathbf S)\,P_{lA},\qquad
+  U^{\soc}_{l}(r)=\sum_k C^{\soc}_{kl}\,r^{n_k}e^{-\alpha_k r^2},
+\end{equation}
+$P_{lA}$ the projector on angular momentum $l$ about atom $A$. CRYSTAL reads these coefficients
+(\code{INPSOC}, INTERNAL or STUTTGART convention) but never prints the resulting matrix.
+\file{crystal2wtb-soc.py}:
+\begin{enumerate}
+  \item rebuilds the basis and the ECPs of the \file{.d12} in PySCF and matches the basis to CRYSTAL's (order of the
+        shell components and normalization), checking $\max|S_\mathrm{PySCF}(\bR)-S_\mathrm{CRYSTAL}(\bR)|$
+        ($\sim4\times10^{-5}$, the printed digits);
+  \item computes the \soc{} integrals of the ECPs with libcint (\code{ECPso}, the integrals PySCF's GHF uses) on a
+        k mesh with lattice sums of the ECP centres, $H_{\soc}(\bk)=\sum_c\frac{\sigma_c}{2}\,(-i\,\mathrm{ECPso}_c(\bk))$;
+  \item Fourier transforms to $\bR$ (shortest image per atom pair; \code{-{}-mesh}, default 12$\times$12$\times$1
+        for slabs and 8$\times$8$\times$8 otherwise) and adds it to the scalar Fock matrices
+        ($H_\alpha\to\uparrow\uparrow$, $H_\beta\to\downarrow\downarrow$).
+\end{enumerate}
+This is the analogue of CRYSTAL's second-variational \code{2NDVARIAT}, not of the self-consistent two-component
+SCF. Validated against \code{2NDVARIAT} within the 5 printed digits.
+
+\subsection{GPAW: PAW-sphere spin--orbit on the LCAO basis}\label{sec:soc-gpaw}
+
+GPAW adds \soc{} after the SCF: inside the PAW sphere of each atom $a$ it builds, from the radial derivative of the
+potential and the partial waves, the matrices $H^a_{ii'}$ of $\boldsymbol\sigma\cdot\mathbf L$-type terms
+(\code{gpaw.spinorbit.soc}, \code{dVL\_vii}), and applies them to its states through the PAW projections.
+\code{gpaw2wtb.py -{}-soc} applies the same operator to the LCAO basis functions $\Phi_M$, through their projections
+$P^a_{Mi}(\bk)=\langle\tilde p^a_i|\Phi_M(\bk)\rangle$:
+\begin{equation}
+  H_{\soc}(\bk)_{Ms,Ns'}=\sum_a\sum_{ii'}P^a_{Mi}(\bk)^*\,\big[H^a_{ss'}\big]_{ii'}\,P^a_{Ni'}(\bk),\qquad
+  H^a=\begin{pmatrix} V^a_z & V^a_x-iV^a_y\\ V^a_x+iV^a_y & -V^a_z\end{pmatrix},
+\end{equation}
+adds it to the scalar $H(\bk)$ and Fourier transforms both. For the time-reversed points of the mesh it uses
+$P(-\bk)=P(\bk)^*$ with the \emph{same} $H^a$ (for spinors, time reversal is not complex conjugation of $H$).
+All projections must be in one process (serial run, or \code{export} in the script). Validated: eigenvalues on the
+mesh equal to GPAW's \code{soc\_eigenstates} within $4.2\times10^{-5}$ eV.
+
+\subsection{FHI-aims: the patch \code{output realspace\_hs\_soc} (what it changes and how to apply it)}\label{sec:soc-aims}
+
+FHI-aims computes the \soc{} matrix in real space (\file{integrate\_soc\_matrix.f90}): three real antisymmetric
+components $\Pi_c(\bR)$ of $\mathbf p\times\nabla V\times\mathbf p$ with the ZORA prefactors, in the packed format of
+its Hamiltonian, but uses it only internally. The patch writes it with $H$ and $S$; the format of
+\file{realspace-hs-soc.out} (Hartree, bohr) is
+\begin{filetext}
+# header line
+n_basis n_spin n_cells n_entries
+lattice vectors (3 lines, bohr)
+n_cells lines:    i_cell  R1 R2 R3
+n_entries lines:  i_cell  i  j  S  H(spin 1) [H(spin 2)]  Pi_x  Pi_y  Pi_z     (i <= j)
+\end{filetext}
+The interface completes $X_{ji}(-\bR)=X_{ij}(\bR)$ for $H$, $S$ and $\Pi_{ji}(-\bR)=-\Pi_{ij}(\bR)$ and builds, as
+FHI-aims' \file{construct\_soc\_hamiltonian.f90},
+\begin{equation}
+  V_c(\bR)=-i\,\Pi_c(\bR),\quad
+  H^{\uparrow\uparrow}=H+V_z,\ H^{\downarrow\downarrow}=H-V_z,\
+  H^{\uparrow\downarrow}=V_x-iV_y,\ H^{\downarrow\uparrow}=V_x+iV_y .
+\end{equation}
+\paragraph{Why a patch is needed.}
+FHI-aims as distributed has no way to give this information: the \soc{} matrix \code{soc\_matrix} is used only in the
+second-variational step and never written, and the existing \code{output h\_s\_matrices}, for periodic systems,
+writes $H$ and $S$ \emph{summed at} $\Gamma$ (all cell phases set to 1 in \code{output\_real\_matrices\_aij}), not cell by
+cell. Without the patch only the $H(\bk)$ route of \file{aims2wtb.py} is possible, and it has no \soc.
+
+\paragraph{What the patch changes.}
+The patch file, \file{patches/fhi-aims/}\allowbreak\file{fhi-aims-261002-}\allowbreak\file{realspace-hs-soc.patch}, is made against FHI-aims \textbf{261002} and
+touches five files:
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.47\textwidth}>{\raggedright\arraybackslash}p{0.47\textwidth}@{}}
+\toprule
+file & change\\
+\midrule
+\file{src/soc/output\_realspace\_hs\_soc.f90} & new routine that writes \file{realspace-hs-soc.out}\\
+\file{src/soc/CMakeLists.txt} & adds the new routine to the build\\
+\file{src/runtime\_choices.f90} & new flag \code{out\_realspace\_hs\_soc}\\
+\file{src/read\_control.f90} & reads \code{output realspace\_hs\_soc} from \file{control.in} (default: off)\\
+\file{src/soc/calculate\_second\_variational\_soc.f90} & calls the new routine right after \code{integrate\_soc\_matrix}\\
+\bottomrule
+\end{tabular}
+\end{center}
+\textbf{Nothing changes in the calculation}: the patched binary gives the same results as the original one and only
+writes one extra file when the keyword is present. The routine reads the matrices FHI-aims already has (the packed
+\code{PM\_index} arrays \code{index\_hamiltonian}, \code{column\_index\_hamiltonian}, \code{cell\_index}) and writes the
+upper triangle $i\le j$ of every cell.
+
+\paragraph{How to apply and compile.}
+\begin{shell}
+cp -r fhi-aims.261002 fhi-aims.261002-fork    # optional: keep the original source
+cd fhi-aims.261002-fork
+P=/path/to/wtb_interfaces/patches/fhi-aims
+P=$P/fhi-aims-261002-realspace-hs-soc.patch
+patch -p1 --dry-run < $P                      # check first
+patch -p1 < $P
+mkdir build && cd build
+cmake -C ../initial_cache.cmake ..            # as in your regular build
+make -j 16
+\end{shell}
+Use the same compilers, libraries (MPI, BLAS/LAPACK, ScaLAPACK, \dots) and \file{initial\_cache.cmake} options as the
+regular FHI-aims build, so that the patched binary differs only by the new output. If the machine has no
+\code{cmake}, a recent one can be installed with \code{pip install cmake}; CMake 4.x needs
+\code{-DCMAKE\_POLICY\_VERSION\_MINIMUM=3.5} (or the environment variable of the same name) for the FHI-aims build files.
+Keep the patched executable apart from the regular one (its own name or folder): only it understands
+\code{output realspace\_hs\_soc}. For another FHI-aims version, apply with \code{-{}-dry-run} first; rejected hunks
+must be merged by hand (the changes are small and local).
+
+\paragraph{How to use.}
+In \file{control.in} (the matrix is computed in the \soc{} routine, so \soc{} must be on):
+\begin{filetext}
+relativistic            atomic_zora scalar
+include_spin_orbit      non_self_consistent
+calculate_all_eigenstates          # only to compare with FHI-aims' own SOC bands
+output                  realspace_hs_soc
+\end{filetext}
+then
+\begin{shell}
+python3 aims2wtb.py --realspace realspace-hs-soc.out --directory .   # aims-SOC.dat, basis_set-SOC
+python3 aims2wtb.py --realspace --no-soc --directory .               # aims-NP.dat (or SP), no SOC
+\end{shell}
+Restrictions: periodic systems only, and without \code{use\_local\_index} (the same condition as
+\code{output h\_s\_matrices}); otherwise the routine prints a warning and writes nothing. The full description is in
+\file{patches/fhi-aims/PATCH\_README.md}; the recipe \file{recipes/aims2wtb-patch} uses it.
+
+% ==================================================================
+\section{The position matrix}\label{sec:rmatrix}
+% ==================================================================
+
+\subsection{Definition and use}
+
+For optical matrix elements and the BSE, WanTiBEXOS needs the matrix of the position operator between basis
+functions,
+\begin{equation}
+  \mathbf X_{ij}(\bR)=\bra{\phi_i,\mathbf 0}\,\br\,\ket{\phi_j,\bR}
+  =\int\phi_i(\br)^*\,\br\,\phi_j(\br-\bR)\,d^3r ,
+\end{equation}
+in \ang, with $\br$ in the absolute frame of the orbital positions of \file{basis\_set-*}. The velocity operator of a
+tight-binding model has a part from $\nabla_{\bk}H(\bk)$, which $H$, $S$ and the orbital positions give, and a part
+from the dipoles between orbitals, $\bra{\phi_i}\br-\frac12(\boldsymbol\tau_i+\boldsymbol\tau_j)\ket{\phi_j}$ (e.g.\
+s--p on the same atom), which only $\mathbf X$ gives. The file is written in the layout of Wannier90's
+\file{seedname\_r.dat} (Sec.~\ref{sec:out-r}) and read with \code{BSE\_CENTER\_FILE}. For a non-orthogonal basis it is
+the matrix of the basis functions, not of orthonormal Wannier functions; it is spin diagonal.
+
+Two properties are used as checks:
+\begin{itemize}
+  \item $\br$ is not translation invariant: $\mathbf X_{ij}(\bR)-\mathbf X_{ji}(-\bR)^*=\bR\,S_{ij}(\bR)$ (the naive
+        $\mathbf X_{ij}(\bR)=\mathbf X_{ji}(-\bR)^*$ is wrong);
+  \item for an orbital of definite parity about its centre, $\bra{\phi_i}\br\ket{\phi_i}=\boldsymbol\tau_i$.
+\end{itemize}
+Every interface that computes $\mathbf X$ also computes the overlap with the same method and prints its difference
+from the code's $S$.
+
+\subsection{How each interface obtains it}
+
+\begin{description}
+  \item[Bipolar quadrature] (SIESTA, CP2K, Gaussian, YAeHMOP, GPAW, DFTB+ with \code{-{}-rmatrix wfc}). The
+    basis functions are rebuilt from the radial functions of the code (SIESTA: \file{*.ion.xml}; CP2K and Gaussian:
+    contracted Gaussians from the basis file or the \file{.fchk}; YAeHMOP: Slater orbitals; GPAW: \code{bf\_j}; DFTB+:
+    the functions of the Slater--Koster set) times real harmonics. Each atom pair is integrated over the region where
+    both orbitals can be non-zero: for two centres A, B in bipolar coordinates $(r_a,r_b,\varphi)$ about the A--B axis,
+    volume element $r_ar_b/d\;dr_a\,dr_b\,d\varphi$; for one centre in spherical coordinates. The angular integrands are
+    trigonometric polynomials of low degree, integrated exactly by uniform rules; $r_a$, $r_b$ use Gauss--Legendre on
+    pieces split at every orbital cutoff, so each piece is smooth. Typical agreement of the overlap: $10^{-6}$ to
+    $10^{-8}$.
+  \item[From the code] (OpenMX, ABACUS). OpenMX stores \code{OLPpo}, the integrals of $\br$ computed on its real-space
+    grid with $\br$ measured from the atom of the bra, so $\mathbf X=\mathrm{OLPpo}+\boldsymbol\tau_A\,S$ (bohr $\to$ \ang);
+    the residual of the translation check is $2$--$7\times10^{-5}$ \ang{} (grid precision, \code{scf.energycutoff}).
+    ABACUS writes \file{data-rR-sparse.csr} (\code{out\_mat\_r 1}), converted to \ang{} with the sign of the odd-$m$
+    orbitals.
+  \item[Analytic] (PySCF): the integrals \code{int1e\_r} of the Gaussian basis between the cell and the cell shifted by
+    $\bR$.
+  \item[Wannier90]: \file{seedname\_r.dat} written by Wannier90 itself (\code{write\_rmn}).
+  \item[Orbital centres] (PAOFLOW): the centres of the orbitals on the diagonal of $\bR=0$ (the L\"owdin orbitals are
+    orthonormal; no inter-orbital dipoles).
+  \item[Mulliken approximation] (DFTB+ \code{-{}-rmatrix mulliken}): $\mathbf X_{ij}(\bR)\approx\frac12(\boldsymbol\tau_i
+    +\boldsymbol\tau_j+\bR)\,S_{ij}(\bR)$, with no extra file but without the on-site dipoles.
+  \item[Not available]: FHI-aims, CRYSTAL, phonopy.
+\end{description}
+
+% ==================================================================
+\section{The form factors}\label{sec:ff}
+% ==================================================================
+
+\subsection{What they are}
+
+The BSE kernel of WanTiBEXOS is built from pair densities of Bloch states, $\bra{c\bk}e^{i\bQ\cdot\br}\ket{c'\bk'}$
+with $\bQ=\bk-\bk'+\bG$. For the Bloch states of a tight-binding model, $\ket{c\bk}=\sum_m c_m(\bk)\ket{\bk,m}$, they are
+\emph{exactly}
+\begin{equation}
+  \bra{c\bk}e^{i\bQ\cdot\br}\ket{c'\bk'}=\sum_{mn}c_m(\bk)^*\,c'_n(\bk')\sum_{\bR}e^{i\bk'\cdot\bR}\,F_{mn}(\bR;\bQ),
+\end{equation}
+with the \textbf{form factors} of the basis,
+\begin{equation}
+  F_{mn}(\bR;\bQ)=\bra{m,\mathbf 0}e^{i\bQ\cdot\br}\ket{n,\bR}=\int\phi_m(\br)^*\,e^{i\bQ\cdot\br}\,\phi_n(\br-\bR)\,d^3r,
+\end{equation}
+$\br$ measured from the origin of the lattice. Without them WanTiBEXOS uses the point-charge form
+$\sum_m c_m^*c'_m e^{i\bQ\cdot\boldsymbol\tau_m}$, to which $F$ reduces for point charges at the centres:
+$F_{mn}(\bR;\bQ)\to\delta_{mn}\delta_{\bR0}e^{i\bQ\cdot\boldsymbol\tau_m}$. Two limits are used as checks:
+$F_{mn}(\bR;0)=S_{mn}(\bR)$, and $-i\nabla_{\bQ}F$ at $\bQ=0$ is the position matrix.
+
+The file (\file{*\_ff.bin}, read with \code{BSE\_FF\_FILE}) holds two sets of $\bQ$:
+\begin{itemize}
+  \item \textbf{direct term}: every vector $\mathbf q=(i/N_1,j/N_2,l/N_3)$ of the BSE k mesh (\code{-{}-mesh NGX NGY NGZ},
+        which must be the mesh of the BSE run), as its shortest images $\mathbf q-\bG$ (all images of equal length
+        when $\mathbf q$ is on the zone boundary, ties within $10^{-4}$, the choice of WanTiBEXOS);
+  \item \textbf{exchange term} (local fields): the reciprocal lattice vectors $\bG\ne0$ with
+        $\hbar^2G^2/2m\le$ \code{-{}-ff-ecut} (eV, default 100).
+\end{itemize}
+Only the lattice vectors $\bR$ for which some pair of orbitals is closer than the sum of their radii are kept. The size
+of the file is known before anything is computed; above 1 GB the scripts ask before going on (or stop when they cannot
+ask), unless \code{-{}-yes} is given. The values are stored in single precision.
+
+\subsection{How they are obtained}
+
+\begin{description}
+  \item[Real-space grid] (SIESTA, OpenMX, ABACUS, CP2K, GPAW, YAeHMOP, PAOFLOW, Wannier90, PySCF with
+    \code{-{}-ff-method grid}). The orbitals are tabulated on a grid aligned with the lattice vectors (spacing
+    \code{-{}-ff-spacing}), on which $e^{i\bQ\cdot\br}$ separates in the crystal coordinates of $\br$ and $\bQ$: the
+    integral of each pair of orbital groups is three successive one-dimensional sums. Orbitals that vanish beyond
+    their radius (numerical atomic orbitals, the Slater orbitals cut where $|R(r)|r<10^{-7}$, Gaussians cut at their
+    tails) are integrated over the intersection of their spheres; orbitals with tails (PAOFLOW's L\"owdin orbitals on
+    the supercell of the k mesh, the plotted Wannier functions) over the box around both spheres, so that the tail of
+    each is kept where the other is large (\code{-{}-ff-tail}, \code{-{}-ff-radius}). Checked by $F(\bR;0)$ against
+    $S$: $10^{-5}$ for the default spacings.
+  \item[Bipolar quadrature with weight $e^{i\bQ\cdot\br}$] (Gaussian, DFTB+). The quadrature of
+    Sec.~\ref{sec:rmatrix} with the phase in the integrand. It is needed for all-electron Gaussian bases, whose core
+    functions (exponents of thousands of bohr$^{-2}$, width $\sim0.01$ \ang) no practical grid resolves (error 0.39 on
+    a grid, $3\times10^{-8}$ with the quadrature).
+  \item[Analytic Fourier transform] (PySCF, default): the product of two Gaussians is a Gaussian, whose Fourier
+    transform is analytic (\code{pyscf.gto.ft\_ao}): exact and fast.
+  \item[Not available]: FHI-aims and CRYSTAL (pending), phonopy.
+\end{description}
+
+% ==================================================================
+\section{Recipes}\label{sec:recipes}
+% ==================================================================
+
+\file{recipes/} has one worked example per interface, all on the \textbf{MoS$_2$ monolayer} ($a=3.16$ \ang, S at
+$\pm1.586$ \ang{} from the Mo plane, 20 \ang{} of vacuum where the code needs it; YAeHMOP keeps $a=3.163$ \ang, the one of
+its fitted parameters), with PBE+\soc{} wherever the code and the interface allow it and PBE without \soc{} otherwise.
+Each recipe folder contains
+\begin{itemize}
+  \item the inputs of the code and an example PBS job script (\file{run\_*.pbs}; the lines that make the code available
+        on your machine must be adapted);
+  \item a copy of the converter (\file{<interface>.py}, the same as in \file{source/});
+  \item \file{out-interface/}, where the converter writes;
+  \item \file{wtb/} with the WanTiBEXOS input \file{input.dat} and the k path \file{kpoints.dat} ($\Gamma$--M--K--$\Gamma$);
+  \item a \file{README.md} with every step and the option table of the converter.
+\end{itemize}
+
+\subsection{The common last step: bands with WanTiBEXOS}
+
+Every recipe ends by copying the model to \file{wtb/} and running \code{wtb.x}:
+\begin{shell}
+cp out-interface/<model file> wtb/
+cd wtb
+wtb.x < input.dat
+\end{shell}
+with an input such as
+\begin{filetext}
+NTHREADS= 4
+SYSDIM= "2D"
+DFT= S
+PARAMS_FILE= "openmx-SOC.dat"
+KPATH_FILE= "kpoints.dat"
+OUTPUT= "./out/"
+CALC_DATA= "./out/"
+BANDS= T
+\end{filetext}
+(\code{DFT= W} for the Wannier90 and PAOFLOW-W models; \code{PARAMS\_FORMAT= "binary"} for the binary file of
+\file{siesta2wtb.py}). The k path lists the segments as \emph{pairs} of points (start and end), so $\Gamma$--M--K--$\Gamma$ is
+6 lines after the number of lines and the points per segment:
+\begin{filetext}
+6
+100
+0.00000000 0.00000000 0.00000000 G
+0.50000000 0.00000000 0.00000000 M
+
+0.50000000 0.00000000 0.00000000 M
+0.33333333 0.33333333 0.00000000 K
+
+0.33333333 0.33333333 0.00000000 K
+0.00000000 0.00000000 0.00000000 G
+\end{filetext}
+The bands land in \file{wtb/out/} (\file{bands.dat}, \file{gap-kpath.dat}, \file{cbm\_vbm-kpath.dat}, \file{KLABELS.dat}).
+If \code{wtb.x} crashes at start-up, use \code{ulimit -s unlimited} and \code{export KMP\_STACKSIZE=500mb}. To use the
+position matrix or the form factors in a BSE run, copy \file{*\_r.dat}/\file{*\_ff.bin} next to the input and add
+\code{BSE\_CENTER\_FILE=}/\code{BSE\_FF\_FILE=}.
+
+Below, only the steps before this one are given; each README has the details.
+
+\subsection{FHI-aims without the patch (\file{recipes/aims2wtb}, PBE, NP)}
+\begin{shell}
+cd aims/1_hk
+python3 ../../aims2wtb.py --kpoints --nk 12 12 1 --shift   # k-points_for_FHI.dat (13x13x1)
+#  paste its "output band" lines into control.in, with
+#  output hamiltonian_matrix / output overlap_matrix   (already done)
+qsub run_aims.pbs                                         # KS_*_matrix.band_<i>.kpt_1.out
+cd ../../out-interface
+python3 ../aims2wtb.py --wtb --nk 12 12 1 --shift --directory ../aims/1_hk
+cd ../aims/2_bands && qsub run_aims.pbs                   # reference bands band100*.out
+\end{shell}
+Model: \file{fhi\_tb.ham}. The mesh of \code{-{}-wtb} must be the one of \code{-{}-kpoints}.
+
+\subsection{FHI-aims with the patch (\file{recipes/aims2wtb-patch}, PBE+\soc)}
+\begin{shell}
+cd aims/1_realspace && qsub run_aims.pbs       # patched FHI-aims: realspace-hs-soc.out
+cd ../../out-interface
+python3 ../aims2wtb.py --realspace realspace-hs-soc.out --directory ../aims/1_realspace
+cd ../aims/2_bands && qsub run_aims.pbs        # band100*.out (SOC), band100*.out.no_soc
+\end{shell}
+Model: \file{aims-SOC.dat}; \code{-{}-no-soc} gives \file{aims-NP.dat}. \file{control.in} has
+\code{include\_spin\_orbit non\_self\_consistent}, \code{calculate\_all\_eigenstates}, \code{output realspace\_hs\_soc}.
+
+\subsection{CRYSTAL (\file{recipes/crystal2wtb}, PBE+\soc{} of the ECPs)}
+\begin{shell}
+cd crystal && qsub run_crystal.pbs     # 1c SCF, properties (FGRED, OVERLAP, BASISSET); 2c reference
+cd ../out-interface
+python3 ../crystal2wtb-soc.py ../crystal/mos2_1c.prop.out ../crystal/mos2_1c.d12   # PySCF Python
+python3 ../crystal2wtb.py -f ../crystal/mos2_1c.prop.out                            # without SOC
+\end{shell}
+Model: \file{crystal-SOC.dat}. The Mo ECP is written in full with \code{INPSOC INTERNAL}; the 2c reference
+(\code{TWOCOMPON SOC 2NDVARIAT}) needs the band range within the number of AOs and no \code{NEWK}.
+
+\subsection{DFTB+ (\file{recipes/dftb2wtb}, SCC+\soc)}
+Run DFTB+ with \code{WriteRealHS = Yes} (scalar run; for the converged $H$, a second run with
+\code{ReadInitialCharges = Yes}), then
+\begin{shell}
+python3 ../dftb2wtb.py --spin np --ham-s1 hamreal1.dat --overlap overreal.dat \
+        --lat lattice.dat --geo geo_end.gen --soc dftb_in.hsd
+\end{shell}
+Model: \file{dftb.ham} (type \code{SOC}); the inputs and Slater--Koster parameters are in \file{dftb2wtb/dftb/}. Validated.
+
+\subsection{OpenMX (\file{recipes/openmx2wtb}, PBE+\soc)}
+\begin{shell}
+cd openmx && qsub run_openmx.pbs      # HS.fileout on: mos2_soc.scfout
+cd ../out-interface
+python3 ../openmx2wtb.py ../openmx/mos2_soc.scfout --rmatrix --formfactor --mesh 12 12 1
+\end{shell}
+Model: \file{openmx-SOC.dat}, with \file{openmx-SOC\_r.dat} and \file{openmx-SOC\_ff.bin}. Set \code{DATA.PATH} in the input.
+
+\subsection{ABACUS (\file{recipes/abacus2wtb}, PBE+\soc)}
+\begin{shell}
+cd abacus && qsub run_abacus.pbs      # out_mat_hs2 1 12, out_mat_r 1
+cd ../out-interface
+python3 ../abacus2wtb.py ../abacus --rmatrix --formfactor --mesh 12 12 1
+\end{shell}
+Model: \file{abacus-SOC.dat}. Fully relativistic PseudoDojo pseudopotentials and their DZP orbitals in
+\file{abacus/pp\_orb/}.
+
+\subsection{PySCF (\file{recipes/pyscf2wtb}, PBE+\soc{} of the GTH potentials)}
+\begin{shell}
+cd pyscf && qsub run_pyscf.pbs        # KGKS, gth-pbe-soc, with_soc; pyscf2wtb.export(...)
+\end{shell}
+The script writes \file{out-interface/pyscf-SOC.dat}, \file{basis\_set-SOC} and \file{pyscf-SOC\_r.dat}. The two-component run
+is expensive: ask for many cores and memory; check the printed aliasing.
+
+\subsection{Quantum ESPRESSO + PAOFLOW (\file{recipes/paoflow2wtb})}
+\begin{shell}
+cd qe && qsub run_qe_paoflow.pbs      # pw.x scf + nscf (full grid), then PAOFLOW + converter
+#   python3 paoflow2wtb.py ../qe/tmp/mos2.save    (inside the job, PAOFLOW's environment)
+\end{shell}
+Outputs: \file{paoflow-<TYPE>.dat} (\code{DFT= W}), \file{tb-<TYPE>.dat} + \file{basis\_set-<TYPE>} (\code{DFT= S}),
+\file{paoflow\_r.dat}, \file{paoflow-info.txt}. The recipe is set up for the fully relativistic run; the \soc{} path of the
+converter is in progress (NP validated).
+
+\subsection{Quantum ESPRESSO + Wannier90 (\file{recipes/wannier2wtb}, PBE+\soc)}
+\begin{shell}
+cd qe && qsub run_qe_wannier.pbs      # pw.x scf, nscf, wannier90 -pp, pw2wannier90, wannier90
+cd ../out-interface
+for f in mos2.win mos2.wout mos2_hr.dat mos2.nnkp mos2_r.dat; do ln -sf ../qe/$f .; done
+python3 ../wannier2wtb.py mos2 --efermi <E_F of scf.out>
+\end{shell}
+Model: \file{mos2-SOC.dat} (\code{DFT= W}); \file{mos2\_r.dat} is the \code{BSE\_CENTER\_FILE}. Set \code{dis\_froz\_max}
+from the band energies of \file{nscf.out} and check the spreads and interpolated bands before converting.
+
+\subsection{SIESTA (\file{recipes/siesta2wtb}, PBE+\soc)}
+\begin{shell}
+cd siesta-dft && qsub run_siesta.pbs  # Spin spin-orbit, SaveHS true
+python3 ../siesta2wtb.py calc.fdf --rmatrix
+mv tb-soc* basis_set-soc system-info-soc.txt ../out-interface/
+\end{shell}
+Model: \file{tb-soc.bin} (binary, \code{PARAMS\_FORMAT= "binary"}). The relativistic pseudopotentials (\code{rel}) are
+needed for \soc; the \file{*.ion.xml} must be next to the fdf.
+
+\subsection{YAeHMOP (\file{recipes/yaehmop2wtb}, extended H\"uckel+\soc)}
+\begin{shell}
+cd yaehmop
+yaehmop --soc MoS2_soc.dat MoS2.bind MoS2_params.dat > yaehmop.log
+python3 ../yaehmop2wtb.py MoS2.bind -o ../out-interface --rmatrix --params MoS2_params.dat
+\end{shell}
+Model: \file{huckel-SOC.dat}, with \file{huckel-SOC\_r.dat}. Expected: gap 2.268106 eV, splitting at K 165.0 meV;
+\file{run\_recipe.sh} runs everything. The executable is \code{yaehmop} (not \code{bind}, a bash built-in).
+
+\subsection{CP2K (\file{recipes/cp2k2wtb}, PBE, NP)}
+\begin{shell}
+cd cp2k && qsub run_cp2k.pbs          # &KPOINTS + KS_CSR_WRITE/S_CSR_WRITE REAL_SPACE T
+cd ../out-interface
+python3 ../cp2k2wtb.py ../cp2k/mos2_np.out --rmatrix --formfactor --mesh 12 12 1
+\end{shell}
+Model: \file{cp2k-NP.dat}. The k mesh is full (\code{SYMMETRY F}, \code{FULL\_GRID T}); the basis must be printed in the log
+(\code{\&PRINT \&KINDS BASIS\_SET T}).
+
+\subsection{Gaussian 16 (\file{recipes/gaussian2wtb}, PBE, NP)}
+\begin{shell}
+cd gaussian && qsub run_gaussian.pbs  # g16 with iop(3/33=4), 5D 7F; formchk
+cd ../out-interface
+python3 ../gaussian2wtb.py ../gaussian/mos2.fchk ../gaussian/mos2.log --overlap quadrature --rmatrix
+\end{shell}
+Model: \file{gaussian-NP.dat}. Add \code{-{}-formfactor -{}-mesh 12 12 1} for the form factors.
+
+\subsection{GPAW (\file{recipes/gpaw2wtb}, PBE, NP; \file{recipes/gpaw2wtb-soc}, PBE+\soc)}
+\begin{shell}
+cd gpaw && qsub run_gpaw.pbs          # LCAO dzp, no point-group symmetry: mos2.gpw
+cd ../out-interface
+gpaw-python ../gpaw2wtb.py ../gpaw/mos2.gpw --rmatrix
+\end{shell}
+Model: \file{gpaw-NP.dat}. In \file{gpaw2wtb-soc} the GPAW script itself calls \code{gpaw2wtb.export(..., soc=True)} and
+writes \file{gpaw-SOC.dat}, plus GPAW's \soc{} eigenvalues on the mesh as reference; run it \emph{serially}.
+
+\subsection{phonopy (\file{recipes/phonopy2wtb}, phonons)}
+\begin{shell}
+cd out-interface
+python3 ../phonopy2wtb.py ../phonopy/phonopy_disp.yaml --fc ../phonopy/FORCE_CONSTANTS \
+    -o tb_phonon.dat --basis-out basis_phonon.dat \
+    --band '0 0 0  1/2 0 0  1/3 1/3 0  0 0 0' --band-points 100 \
+    --kpath-out kpoints_phonon.dat --ref-out bands_phonopy_ref.dat --check
+cp tb_phonon.dat kpoints_phonon.dat ../wtb/ && cd ../wtb && wtb.x < input.dat
+cd .. && python3 compare_bands.py wtb/out/bands.dat out-interface/bands_phonopy_ref.dat \
+    --nocpf 3 --klabels 'G M K G' -o bands_compare.png
+\end{shell}
+\file{wtb/input.dat} has \code{NOCPF= 3}; \file{run\_recipe.pbs} runs all the steps. Validated (1.0$\times10^{-4}$ THz$^2$).
+
+% ==================================================================
+\section{Output files}\label{sec:outputs}
+% ==================================================================
+
+All interfaces write the same kinds of files; only the prefix changes (\code{<name>} is the \code{-{}-name} option,
+e.g.\ \code{openmx}, \code{cp2k}, \code{huckel}).
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+file & WanTiBEXOS keyword & content\\
+\midrule
+\file{<name>-<TYPE>.dat}, \file{tb-<type>.bin} & \code{PARAMS\_FILE} & model, \code{DFT= S} (text or binary)\\
+\file{<seed>-<TYPE>.dat} & \code{PARAMS\_FILE} & model, \code{DFT= W} (Wannier90, PAOFLOW)\\
+\file{basis\_set-<TYPE>} & --- & description of the basis\\
+\file{<name>-<TYPE>\_r.dat} & \code{BSE\_CENTER\_FILE} & position matrix\\
+\file{<name>-<TYPE>\_ff.bin} & \code{BSE\_FF\_FILE} & form factors\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Names that differ: \file{fhi\_tb.ham} (FHI-aims, \code{-{}-wtb}), \file{crystal\_tb.ham} (\file{crystal2wtb.py}, \code{-o}),
+\file{dftb.ham}, \file{dftb\_r.dat}, \file{dftb\_ff.bin} (DFTB+), \file{tb-<type>.*} and \file{system-info-<type>.txt}
+(SIESTA), \file{<seed>\_r.dat}, \file{<seed>\_ff.bin}, \file{<seed>-info.txt} and \file{tb-NP.dat} (PAOFLOW),
+\file{seedname-<TYPE>.dat} and \file{seedname\_ff.bin} (Wannier90), \file{tb\_phonon.dat}, \file{basis\_phonon.dat},
+\file{kpoints\_phonon.dat}, \file{bands\_phonopy\_ref.dat} (phonopy).
+
+\subsection{The model, \code{DFT= S}, text layout}
+
+Nine header lines, then one line per matrix element:
+\begin{filetext}
+SOC                                   <- type: NP, SP or SOC
+0.000000000000e+00                    <- scissor operator (eV)
+0.000000000000e+00                    <- Fermi level (eV); 0 when the file holds H - E0 S
+ 3.16  0.00  0.00                     <- lattice vector a1 (Angstrom)
+-1.58  2.73  0.00                     <- a2
+ 0.00  0.00 23.17                     <- a3
+110                                   <- number of basis functions N (2n for SP and SOC)
+97                                    <- number of lattice vectors
+#rcell x   rcell y   rcell z   i   j   ReH   ImH   S
+x y z   i   j   Re H_ij(R)   Im H_ij(R)   S_ij(R)
+...
+\end{filetext}
+$(x,y,z)$ is the Cartesian translation of the cell $\bR$ in \ang, $i$ the row and $j$ the column (1-based). For each $\bR$ the
+$N^2$ elements are listed with $i$ running fastest. For SP the off-diagonal spin blocks are zero; for \soc{} the overlap of
+the spin-flip blocks is zero.
+
+\subsection{The model, \code{DFT= S}, binary layout \code{WTBTB001}}
+
+Written by \file{siesta2wtb.py} (default) and read with \code{PARAMS\_FORMAT= "binary"}: the same numbers in single precision,
+only the non-zero elements (20 bytes each instead of $\sim130$ of text, and no parsing). Little endian, Fortran stream access:
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}rll@{}}
+\toprule
+offset & type & content\\
+\midrule
+0 & char(8) & \code{'WTBTB001'}\\
+8 & int32 & version (1)\\
+12 & int32 & $N$, number of basis functions\\
+16 & int32 & number of lattice vectors $n_\mathrm{vec}$\\
+20 & float32 & scissor (eV)\\
+24 & float32 & Fermi level (eV)\\
+28 & char(4) & type \code{NP}, \code{SP}, \code{SOC} (blank padded)\\
+32 & float32(3,3) & lattice vectors (\ang)\\
+68 & float32($n_\mathrm{vec}$,3) & Cartesian translation of each cell: all $x$, all $y$, all $z$\\
+\multicolumn{3}{l}{then, for each lattice vector:}\\
+ & int64 & $n_{nz}$, stored elements of this cell\\
+ & int32($n_{nz}$) & row index $i$ (1-based)\\
+ & int32($n_{nz}$) & column index $j$\\
+ & float32($n_{nz}$) $\times3$ & Re $H$ (eV), Im $H$ (eV), $S$\\
+\bottomrule
+\end{tabular}
+\end{center}
+\file{source/wtb\_tbfile.py} inspects and converts between the two layouts:
+\begin{shell}
+python3 source/wtb_tbfile.py info    tb-soc.bin
+python3 source/wtb_tbfile.py convert tb-soc.dat tb-soc.bin   # direction from the input layout
+\end{shell}
+
+\subsection{The model, \code{DFT= W}}
+
+Orthogonal basis (Wannier90, PAOFLOW, phonopy): a WanTiBEXOS header followed by Wannier90's \file{seedname\_hr.dat} as it is:
+\begin{filetext}
+SOC                 <- type (NP or SOC)
+0.000000            <- scissor (eV)
+-1.200000           <- Fermi level (eV)
+a1                  <- three lattice vectors (Angstrom)
+a2
+a3
+<seedname_hr.dat>:  comment line, num_wann, nrpts, the degeneracies of the R vectors
+                    (15 per line), then  R1 R2 R3  m  n  Re H_mn(R)  Im H_mn(R)
+\end{filetext}
+Here $\bR$ is in integer units of the lattice vectors and the degeneracy weights enter the Fourier sum. phonopy writes
+$D(\bR)$ in this layout with Fermi level and scissor 0 and \code{ffactor}~1.
+
+\subsection{The basis file \file{basis\_set-<TYPE>}}
+
+One line per basis function, in the order of the matrices:
+\begin{filetext}
+#bindex aspecie ax ay az l m spin orbital
+1   Mo   0.00000000   1.82442018   11.58500000   0   0   1   s
+2   Mo   0.00000000   1.82442018   11.58500000   1  -1   1   py
+...
+56  Mo   0.00000000   1.82442018   11.58500000   0   0  -1   s
+\end{filetext}
+index, species, position (\ang), $l$, $m$ (Sec.~\ref{sec:lm}), spin ($1$ up, $-1$ down; for NP all 1) and orbital name. It
+documents the basis (WanTiBEXOS does not read it today, so the columns may evolve). For \soc{} the spin-up block comes
+first, then the spin-down block (Wannier90: alternating). phonopy writes instead \file{basis\_phonon.dat}: species, mass
+(amu), position and Cartesian component x/y/z of the displacement.
+
+\subsection{The position matrix \file{*\_r.dat}}\label{sec:out-r}
+
+The layout of Wannier90's \file{seedname\_r.dat}:
+\begin{filetext}
+openmx2wtb.py: <m,0|r|n,R> (Angstrom) of the OpenMX basis of mos2_soc.scfout
+110                 <- number of basis functions
+97                  <- number of lattice vectors
+R1 R2 R3   m   n   Re X   Im X   Re Y   Im Y   Re Z   Im Z
+...
+\end{filetext}
+with integer $\bR$, $m$ (the home-cell function) running fastest, values in \ang{} in the absolute frame of
+\file{basis\_set-*}; the matrix is spin diagonal (zero spin-flip elements are written).
+
+\subsection{The form factors \file{*\_ff.bin}}
+
+Little endian, Fortran stream access:
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}ll@{}}
+\toprule
+type & content\\
+\midrule
+char(8) & \code{'WTBFF001'}\\
+int32 & \code{norb}, \code{nR}, \code{nQ}, \code{ndir}, \code{nexc}, \code{mesh(3)}\\
+real(8) & \code{ecut} (eV)\\
+real(8)(3,3) & lattice, \code{lat(:,i)} $=\mathbf a_i$ (\ang)\\
+real(8)(3,norb) & orbital centres (\ang)\\
+int32(3,nR) & lattice vectors $\bR$ in units of $\mathbf a_i$\\
+real(8)(3,nQ) & $\bQ$ in units of $\mathbf b_i$: the \code{ndir} direct ones, then the \code{nexc} exchange ones\\
+complex(4)(norb,norb,nR,nQ) & $F(m,n,i_R,i_Q)=\bra{m,\mathbf 0}e^{i\bQ\cdot\br}\ket{n,\bR}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+For SP and \soc{} models \code{norb} is the full $2n$: the operator is spin diagonal, so the same $F$ is written in both spin blocks and the spin-flip blocks are zero.
+
+\subsection{Auxiliary files}
+
+\begin{itemize}
+  \item \file{k-points\_for\_FHI.dat} (\file{aims2wtb.py -{}-kpoints}): \code{Mesh\_k} and the \code{output band} lines to paste
+        into \file{control.in}.
+  \item \file{system-info-<type>.txt} (SIESTA), \file{<seed>-info.txt} (PAOFLOW): what was read, projectability and checks.
+  \item \file{kpoints\_phonon.dat}, \file{bands\_phonopy\_ref.dat} (phonopy \code{-{}-band}): a WanTiBEXOS k path and phonopy's
+        reference $\omega^2$ on it.
+\end{itemize}
+
+\vfill
+\begin{center}\footnotesize
+\file{dftb2wtb.py} was originally written by Dr.\ Carlos Maciel O.\ Bastos (University of Bras\'ilia, UnB).
+\end{center}
+
+\end{document}

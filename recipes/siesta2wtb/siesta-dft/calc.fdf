@@ -1,0 +1,38 @@
+# MoS2 PBE + SOC (SIESTA), the H(R), S(R) of the run saved for siesta2wtb.py
+SystemLabel          calc
+%include struct.fdf
+
+PAO.BasisSize        DZP
+PAO.EnergyShift      0.035 Ry
+
+XC.functional        GGA
+XC.authors           PBE
+Spin                 spin-orbit          # fully relativistic pseudopotentials (Mo.psf, S.psf: 'rel')
+
+kgrid.MonkhorstPack  [12 12 1]
+MeshCutOff           350.0 Ry
+FilterCutoff         200.0 Ry
+
+MaxSCFIterations     300
+DM.MixingWeight      0.1
+DM.NumberPulay       3
+DM.Tolerance         1.d-5 eV
+DM.EnergyTolerance   1.d-6 eV
+SolutionMethod       diagon
+Diag.ParallelOverK   .true.
+ElectronicTemperature 25 meV
+
+# what siesta2wtb.py needs
+SaveHS               true                # calc.HSX: H(R), S(R)
+CDF.Save             true
+CDF.Compress         9
+SaveRho              true
+
+# SIESTA's own bands, the reference (calc.bands)
+BandLinesScale ReciprocalLatticeVectors
+%block BandLines
+1   0.0  0.0  0.0  \Gamma
+30  0.5  0.0  0.0  M
+18  0.333333333333 0.333333333333 0.0  K
+35  0.0  0.0  0.0  \Gamma
+%endblock BandLines

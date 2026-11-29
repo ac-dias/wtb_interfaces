@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 200" width="460" height="200">
+  <title>wtb interfaces</title>
+  <defs>
+    <radialGradient id="bg" cx="0.22" cy="0.45" r="0.8">
+      <stop offset="0" stop-color="#16213E"/>
+      <stop offset="1" stop-color="#070B17"/>
+    </radialGradient>
+    <radialGradient id="lobeBlue" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#4FC3F7" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#4FC3F7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lobeOrange" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FF8A65" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#FF8A65" stop-opacity="0"/>
+    </radialGradient>
+    <!-- rede hexagonal do grafeno: célula de 34.64 x 60 com dois hexágonos (raio 20) -->
+    <pattern id="grafeno" x="0" y="0" width="34.64" height="60" patternUnits="userSpaceOnUse">
+      <path d="M0,-20 L17.32,-10 L17.32,10 L0,20 L-17.32,10 L-17.32,-10 Z M17.32,10 L34.64,20 L34.64,40 L17.32,50 L0,40 L0,20 Z" fill="none" stroke="#3A5A9A" stroke-width="1.2" stroke-linejoin="round"/>
+    </pattern>
+    <radialGradient id="mascaraGrafeno" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.55" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="mascara">
+      <rect x="0" y="0" width="200" height="200" fill="url(#mascaraGrafeno)"/>
+    </mask>
+  </defs>
+
+  <rect x="0" y="0" width="460" height="200" rx="40" ry="40" fill="url(#bg)"/>
+
+  <!-- orbital d_x2-y2 ao fundo -->
+  <g opacity="0.35">
+    <ellipse cx="124" cy="100" rx="26" ry="15" fill="url(#lobeBlue)"/>
+    <ellipse cx="76" cy="100" rx="26" ry="15" fill="url(#lobeBlue)"/>
+    <ellipse cx="100" cy="74" rx="15" ry="26" fill="url(#lobeOrange)"/>
+    <ellipse cx="100" cy="126" rx="15" ry="26" fill="url(#lobeOrange)"/>
+  </g>
+
+  <!-- rede de grafeno atrás do W, com borda suavizada -->
+  <g mask="url(#mascara)" opacity="0.8">
+    <rect x="0" y="0" width="200" height="200" fill="url(#grafeno)"/>
+  </g>
+
+  <!-- W mais largo -->
+  <polyline points="22,56 56,144 100,78 144,144 178,56" fill="none" stroke="#7C8CFF" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" opacity="0.9"/>
+  <g fill="#E8ECFF">
+    <circle cx="22" cy="56" r="5"/>
+    <circle cx="56" cy="144" r="5"/>
+    <circle cx="100" cy="78" r="5"/>
+    <circle cx="144" cy="144" r="5"/>
+    <circle cx="178" cy="56" r="5"/>
+  </g>
+
+  <!-- estrutura de bandas -->
+  <path d="M18 170 Q 50 150 82 170 T 146 170 T 186 170" fill="none" stroke="#F5C242" stroke-width="3" stroke-linecap="round" opacity="0.9"/>
+  <path d="M18 182 Q 50 194 82 182 T 146 182 T 186 182" fill="none" stroke="#F5C242" stroke-width="1.5" stroke-linecap="round" opacity="0.4"/>
+
+  <!-- texto -->
+  <text x="226" y="112" font-family="Helvetica, Arial, sans-serif" font-size="84" font-weight="700" fill="#E8ECFF">wtb</text>
+  <text x="230" y="150" font-family="Helvetica, Arial, sans-serif" font-size="30" font-weight="400" letter-spacing="3" fill="#7C8CFF">interfaces</text>
+</svg>

@@ -1,0 +1,16 @@
+#!/bin/bash
+#PBS -N qe-paoflow-mos2-soc
+#PBS -l select=1:ncpus=16:mpiprocs=16
+#PBS -l walltime=06:00:00
+#PBS -j oe
+# Example job script (PBS): adapt the resources, the scheduler directives and the way the programs
+# below are made available on your machine (environment modules, PATH, ...).
+# pw.x (scf, nscf on the full grid), then PAOFLOW + paoflow2wtb.py. If PAOFLOW lives in its own
+# Python/MPI environment, switch to it after pw.x (as below).
+cd "$PBS_O_WORKDIR"
+# make available here: Quantum ESPRESSO (pw.x)
+mpirun -np 16 pw.x -nk 4 -in scf.in > scf.out
+mpirun -np 16 pw.x -nk 4 -in nscf.in > nscf.out
+# make available here: the Python environment of PAOFLOW (python with PAOFLOW and mpi4py, and its mpirun)
+cd ../out-interface
+mpirun -np 16 python ../paoflow2wtb.py ../qe/tmp/mos2.save --npool 16 > paoflow2wtb.log
