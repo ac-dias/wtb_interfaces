@@ -42,6 +42,30 @@ UNIT_LABEL = {"thz2": "THz^2", "ev2": "eV^2", "mev2": "meV^2", "cm2": "cm^-2"}
 # --------------------------------------------------------------------------
 # phonopy loading
 # --------------------------------------------------------------------------
+def _yaml_without_units(yaml_file, err):
+    """a temporary copy of yaml_file without its physical_unit block, when every unit there equals the
+    calculator's apart from upper/lower case; otherwise the error of phonopy is raised again"""
+    import tempfile
+
+    import yaml
+    from phonopy.interface.calculator import get_calculator_physical_units
+
+    with open(yaml_file) as f:
+        data = yaml.safe_load(f)
+    calc = get_calculator_physical_units(data.get("calculator"))
+    for key, val in (data.get("physical_unit") or {}).items():
+        if key == "atomic_mass":
+            continue
+        want = getattr(calc, key + "_unit" if key in ("length", "force", "force_constants") else key, None)
+        if want is None or str(val).lower() != str(want).lower():
+            raise err
+    data.pop("physical_unit", None)
+    tmp = tempfile.NamedTemporaryFile("w", suffix="_" + os.path.basename(yaml_file), delete=False)
+    yaml.safe_dump(data, tmp)
+    tmp.close()
+    return tmp.name
+
+
 def load_phonopy(yaml_file, fc_file=None, fs_file=None, symmetrize_fc=False):
     """Load a Phonopy object from phonopy outputs only (no NAC)."""
     warnings.filterwarnings("ignore", category=DeprecationWarning)
@@ -62,17 +86,33 @@ def load_phonopy(yaml_file, fc_file=None, fs_file=None, symmetrize_fc=False):
                 f"error: no FORCE_CONSTANTS or FORCE_SETS next to {yaml_file}; "
                 "use --fc or --fs")
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        ph = phonopy.load(
-            yaml_file,
-            force_constants_filename=fc_file,
-            force_sets_filename=fs_file,
-            is_nac=False,
-            produce_fc=True,
-            symmetrize_fc=symmetrize_fc,
-            log_level=0,
-        )
+    def _load(path):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            return phonopy.load(
+                path,
+                force_constants_filename=fc_file,
+                force_sets_filename=fs_file,
+                is_nac=False,
+                produce_fc=True,
+                symmetrize_fc=symmetrize_fc,
+                log_level=0,
+            )
+
+    try:
+        ph = _load(yaml_file)
+    except ValueError as err:
+        # phonopy >= 3 compares the physical_unit block of the yaml with the units of the calculator
+        # character by character, so a yaml written by an older phonopy ("Angstrom") is refused against
+        # "angstrom". When the units differ only in case, load a copy without that block (the units are
+        # then the calculator's, the same ones).
+        if "physical_unit" not in str(err):
+            raise
+        tmp = _yaml_without_units(yaml_file, err)
+        try:
+            ph = _load(tmp)
+        finally:
+            os.remove(tmp)
     if ph.force_constants is None:
         raise SystemExit("error: phonopy could not produce force constants")
     source = fc_file if fc_file else fs_file

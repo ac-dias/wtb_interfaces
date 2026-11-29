@@ -60,7 +60,7 @@ lengths in Å; the energy zero written in the files is the Fermi level (midgap f
 | [`gpaw2wtb.py`](source/gpaw2wtb.py) | GPAW (LCAO) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`yaehmop2wtb.py`](source/yaehmop2wtb.py) | YAeHMOP (extended Hückel) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`paoflow2wtb.py`](source/paoflow2wtb.py) | Quantum ESPRESSO + PAOFLOW | W and S | ✓ | — | in progress | centres | ✓ |
-| [`wannier2wtb.py`](source/wannier2wtb.py) | Wannier90 | W | ✓ | — | ✓ | Wannier90's own | ✓ ⁵ |
+| [`wannier2wtb.py`](source/wannier2wtb.py) | Wannier90 | W | ✓ | ✓ | ✓ | Wannier90's own | ✓ ⁵ |
 | [`phonopy2wtb.py`](source/phonopy2wtb.py) | phonopy | W (ω²) | phonons | — | — | — | — |
 
 ¹ with the FHI-aims patch of this repository (`patches/fhi-aims`). ² post-SCF, spin-orbit part of the effective
@@ -178,6 +178,9 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
 
 - Reads H(k), S(k) dumped by YAeHMOP on a full Γ-centred mesh (`Dump Hamil`, `Dump Overlap`) and Fourier
   transforms them exactly; NP, SP and SOC runs; position matrix and form factors of the Slater orbitals.
+- **YAeHMOP version:** the fork [ac-dias/yaehmop](https://github.com/ac-dias/yaehmop) (branch `master`, executable `yaehmop`), which adds
+  spin-orbit coupling (`--soc`), spin-polarized runs with two parameter tables (`--parm-up`/`--parm-down`) and the
+  dumps of H(k) and S(k) on a k list that the interface reads.
 - **Limitations:** the mesh must resolve the overlap radius (N ≥ 2r + 1) and be written with ≥ 12 decimals.
 
 ### Quantum ESPRESSO + PAOFLOW — `paoflow2wtb.py`
@@ -192,8 +195,11 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
 
 - Adds the WanTiBEXOS header to `seedname_hr.dat` (`DFT= W`) and writes the basis file from the projections;
   spinor models (`spinors = true`) are written as `SOC`. Wannier90's `seedname_r.dat` is the position matrix.
-- **Limitations:** no SP models; `use_ws_distance` corrections are not applied; the form factors need the
-  plotted (real) Wannier functions.
+- **Spin polarized (`--down`):** Wannier90 treats the two spin channels in two runs (`spin_component = 'up'`/`'down'`
+  in pw2wannier90); `wannier2wtb.py seed_up --down seed_dn` writes one `SP` file with the two `hr.dat` (the layout
+  `wtb.x` reads for `DFT= W`), `basis_set-SP` and the block-diagonal position matrix.
+- **Limitations:** `use_ws_distance` corrections are not applied; the form factors need the plotted (real) Wannier
+  functions (NP models).
 
 ### phonopy — `phonopy2wtb.py`
 

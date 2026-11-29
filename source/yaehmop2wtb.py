@@ -4,6 +4,9 @@
     python3 yaehmop2wtb.py RUN.bind [-o OUTDIR] [--efermi EV] [--rmatrix] [--params PARMS [PARMS_DOWN]]
                            [--formfactor --mesh NGX NGY NGZ [--ff-ecut 100] [--ff-spacing 0.1] [--yes]]
 
+YAeHMOP: the fork https://github.com/ac-dias/yaehmop (branch master: --soc, two parameter
+tables for spin-polarized runs, the H and S dumps).
+
 Reads only the results of a YAeHMOP run made with 'Dump Hamil', 'Dump Overlap'
 and a full Gamma-centred 'K points' mesh (outputs next to RUN.bind) and writes
 

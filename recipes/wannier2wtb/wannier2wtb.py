@@ -5,6 +5,7 @@ wannier2wtb.py: a Wannier90 model as WanTiBEXOS input (DFT= "W").
     python3 wannier2wtb.py seedname [--efermi E]
                            [--formfactor --mesh NGX NGY NGZ [--ff-ecut 100]
                             [--ff-radius 5.0] [--yes]]
+    python3 wannier2wtb.py seed_up --down seed_dn [--efermi E] [-o PREFIX]     (spin polarized)
 
 Reads seedname.wout (the lattice vectors, the final centres and spreads) and
 seedname_hr.dat, and writes seedname-<TYPE>.dat: the header of the WanTiBEXOS
@@ -16,9 +17,20 @@ on no atom ('random'). TYPE is SOC for a spinor model (spinors = true:
 spinor_projections in seedname.nnkp, or spinors in seedname.win; the spin of
 each function in Wannier90's order, up and down alternating per projection)
 and NP otherwise (--type to force it). The Wannier90 position matrix
-seedname_r.dat (write_rmn = .true.) is BSE_CENTER_FILE as it is. No SP models;
-the hr.dat must not need use_ws_distance (WanTiBEXOS does not apply
-seedname_wsvec.dat).
+seedname_r.dat (write_rmn = .true.) is BSE_CENTER_FILE as it is. The hr.dat
+must not need use_ws_distance (WanTiBEXOS does not apply seedname_wsvec.dat).
+
+Spin-polarized (SP) models: Wannier90 treats the two spin channels in two
+separate runs (pw2wannier90 with spin_component = 'up' and 'down'), one
+seedname each. With --down seed_dn the seedname is the spin-up run, and
+PREFIX-SP.dat (PREFIX: -o, else the common part of the two seednames) has the
+WanTiBEXOS header with type SP followed by the hr.dat of the up channel and
+then the hr.dat of the down channel, the layout wtb.x reads for DFT= "W" SP
+(hamiltonian_input_read: each channel with its own num_wann and R vectors,
+joined in spin blocks). basis_set-SP lists the up functions (spin 1), then the
+down ones (spin -1); with both _r.dat files, PREFIX-SP_r.dat is the
+block-diagonal position matrix in the same order (BSE_CENTER_FILE). The two
+runs must share the lattice; --formfactor is for NP/SOC models only.
 
 --formfactor also writes seedname_ff.bin, the form factors
 <m,0|exp(iQ.r)|n,R> of the Wannier functions (see compute below), for
@@ -477,10 +489,108 @@ def model_type(seed):
 
 
 def write_params(path, lat, efermi, hr, kind="NP"):
+    """the WanTiBEXOS header and the hr.dat; for SP, hr = [hr_up, hr_down], written one after the other"""
+    hrs = hr if isinstance(hr, (list, tuple)) else [hr]
     with open(path, "w") as f:
         f.write("{}\n{:.6f}\n{:.6f}\n".format(kind, 0.0, efermi))
         f.write("".join("{:16.10f} {:16.10f} {:16.10f}\n".format(*v) for v in lat))
-        f.write(open(hr).read())
+        for h in hrs:
+            txt = open(h).read()
+            f.write(txt if txt.endswith("\n") else txt + "\n")
+
+
+def common_prefix(a, b):
+    """the common start of two seednames without the trailing separators (fe_up, fe_dn -> fe)"""
+    n = 0
+    while n < min(len(a), len(b)) and a[n] == b[n]:
+        n += 1
+    return a[:n].rstrip("_.-") or a
+
+
+def write_rdat_sp(path, up, dn, nu, nd):
+    """block-diagonal seedname_r.dat of an SP model: the up functions, then the down ones, on the union of the R
+    vectors of the two files (zero where a channel has no R)"""
+    Rs = sorted({k[:3] for k in up} | {k[:3] for k in dn})
+    n = nu + nd
+    zero = np.zeros(3, complex)
+    with open(path, "w") as f:
+        f.write("wannier2wtb.py: <m,0|r|n,R> (Angstrom) of the SP model: up functions, then down\n")
+        f.write("{}\n{}\n".format(n, len(Rs)))
+        for R in Rs:
+            for jn in range(n):
+                for im in range(n):
+                    if im < nu and jn < nu:
+                        x = up.get(R + (im + 1, jn + 1), zero)
+                    elif im >= nu and jn >= nu:
+                        x = dn.get(R + (im - nu + 1, jn - nu + 1), zero)
+                    else:
+                        x = zero
+                    f.write("%5d%5d%5d%5d%5d" % (R + (im + 1, jn + 1))
+                            + "".join("%12.6f%12.6f" % (v.real, v.imag) for v in x) + "\n")
+    return len(Rs)
+
+
+def write_basis_set_sp(path, lat, chans):
+    """basis_set-SP: [(projections, atoms, spin)] of the up and the down run, one after the other"""
+    tmp = []
+    for proj, atoms, spin in chans:
+        t = path + ".tmp"
+        nx = write_basis_set(t, lat, [(fc, l, mr, spin) for fc, l, mr, _ in proj], atoms)
+        tmp.append((open(t).read().split("\n")[1:], nx))
+        os.remove(t)
+    b = 0
+    with open(path, "w") as f:
+        f.write("bindex aspecie ax ay az l m spin orbital\n")
+        for lines, _ in tmp:
+            for l in lines:
+                if l.strip():
+                    b += 1
+                    f.write("{}   {}\n".format(b, l.split(None, 1)[1]))
+    return sum(nx for _, nx in tmp)
+
+
+def main_sp(a):
+    """--down: the spin-polarized model from the up and the down runs"""
+    up, dn = a.seedname, a.down
+    prefix = a.output or common_prefix(os.path.basename(up), os.path.basename(dn))
+    lat_u, cen_u, _, _ = read_wout(up + ".wout")
+    lat_d, cen_d, _, _ = read_wout(dn + ".wout")
+    if np.abs(lat_u - lat_d).max() > 1e-5:
+        raise SystemExit("{}.wout and {}.wout have different lattices".format(up, dn))
+    nu, _ = read_hr(up + "_hr.dat")
+    nd, _ = read_hr(dn + "_hr.dat")
+    for seed, nw, cen in ((up, nu, cen_u), (dn, nd, cen_d)):
+        if nw != len(cen):
+            raise SystemExit("{}.wout has {} functions, {}_hr.dat {}".format(seed, len(cen), seed, nw))
+        if os.path.exists(seed + "_wsvec.dat"):
+            rows = [l.split() for l in open(seed + "_wsvec.dat").read().split("\n")[1:] if l.strip()]
+            if any((len(r) == 1 and r[0] != "1") or (len(r) == 3 and r != ["0", "0", "0"]) for r in rows):
+                print("warning: {}_wsvec.dat has images other than R itself (use_ws_distance); "
+                      "WanTiBEXOS does not apply them".format(seed))
+        if model_type(seed)[0] == "SOC":
+            raise SystemExit("{} is a spinor model: --down is for the two runs of a spin-polarized calculation".format(seed))
+    out = "{}-SP.dat".format(prefix)
+    write_params(out, lat_u, a.efermi, [up + "_hr.dat", dn + "_hr.dat"], "SP")
+    print("wrote {} (type SP: {} up functions from {}_hr.dat, then {} down from {}_hr.dat; DFT= \"W\", "
+          "PARAMS_FILE)".format(out, nu, up, nd, dn))
+    chans = []
+    for seed, nw, spin in ((up, nu, 1), (dn, nd, -1)):
+        proj = read_nnkp_projections(seed + ".nnkp") if os.path.exists(seed + ".nnkp") else []
+        if len(proj) != nw:
+            print("basis_set-SP not written: {}.nnkp missing, without projections or with {} projections for {} "
+                  "functions".format(seed, len(proj), nw))
+            chans = None
+            break
+        chans.append((proj, read_wout_atoms(seed + ".wout"), spin))
+    if chans:
+        nx = write_basis_set_sp("basis_set-SP", lat_u, chans)
+        print("wrote basis_set-SP ({} up + {} down functions, {} on no atom: species X)".format(nu, nd, nx))
+    if os.path.exists(up + "_r.dat") and os.path.exists(dn + "_r.dat"):
+        nR = write_rdat_sp("{}-SP_r.dat".format(prefix), read_rdat(up + "_r.dat"), read_rdat(dn + "_r.dat"), nu, nd)
+        print("wrote {}-SP_r.dat (block-diagonal position matrix, {} R vectors; BSE_CENTER_FILE)".format(prefix, nR))
+    else:
+        print("no {0}_r.dat and {1}_r.dat (write_rmn = .true.): {2}-SP_r.dat not written".format(up, dn, prefix))
+    return 0
 
 
 def plotted_groups(seed, lat, centres, radius, nk):
@@ -567,15 +677,26 @@ def main():
                     help="type written in the first line of the file: SOC for a spinor model (spinors = true), NP "
                          "otherwise; auto reads it from seedname.nnkp (spinor_projections) or seedname.win "
                          "(spinors) [auto]")
+    ap.add_argument("--down", metavar="SEEDNAME_DN", default=None,
+                    help="spin-polarized model: the seedname of the spin-down run (seedname is then the spin-up run); "
+                         "writes PREFIX-SP.dat with the two hr.dat, basis_set-SP and, with both _r.dat, PREFIX-SP_r.dat")
+    ap.add_argument("-o", "--output", metavar="PREFIX", default=None,
+                    help="--down: prefix of the SP files [the common part of the two seednames]")
     ap.add_argument("--efermi", type=float, default=0.0, help="Fermi level in eV written in the header of the file [0.0]")
     ap.add_argument("--formfactor", action="store_true",
-                    help="also write seedname_ff.bin, the form factors of the Wannier functions")
+                    help="also write seedname_ff.bin, the form factors of the Wannier functions (NP/SOC models)")
     ap.add_argument("--mesh", type=int, nargs=3, default=None, metavar=("NGX", "NGY", "NGZ"),
                     help="--formfactor: the k-point mesh of the BSE (required)")
     ap.add_argument("--ff-ecut", type=float, default=100.0, help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV [100]")
     ap.add_argument("--ff-radius", type=float, default=5.0, help="--formfactor: each Wannier function is cut at this many sqrt(spread) from its centre [5.0]")
     ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
     a = ap.parse_args()
+    if a.down is not None:
+        if a.formfactor:
+            ap.error("--formfactor is not available for SP models (--down)")
+        if a.type == "SOC":
+            ap.error("--down builds an SP model; --type SOC does not apply")
+        return main_sp(a)
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")
     seed = a.seedname

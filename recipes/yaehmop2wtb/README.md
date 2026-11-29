@@ -40,7 +40,8 @@ The converter is `yaehmop2wtb.py`, in this folder (the same as `../../source/yae
 
 ## Requirements
 
-- **YAeHMOP** from this fork (`yaehmop-dev`): the executable is called `yaehmop`.
+- **YAeHMOP** from the fork [ac-dias/yaehmop](https://github.com/ac-dias/yaehmop) (branch `master`), which has the spin-orbit
+  coupling (`--soc`), the spin-polarized runs and the H/S dumps used here. The executable is called `yaehmop`.
   Do not type `bind`, which is a bash built-in command.
 - **WanTiBEXOS** (`wtb.x`).
 - **Python 3 with numpy** for the converter, and matplotlib for the figure.

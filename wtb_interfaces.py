@@ -276,10 +276,18 @@ def run_wannier():
     print(f"\n{COLORS['blue']}--- Wannier90 to Wantibexos ---{COLORS['reset']}")
     script_path = os.path.join(SOURCE_DIR, "wannier2wtb.py")
 
-    seed = get_input("Wannier90 seedname (seedname.wout, seedname_hr.dat)", "wannier90")
+    sp = yes_no("Spin polarized (two Wannier90 runs, spin up and spin down)?")
+    if sp:
+        seed = get_input("Seedname of the spin-up run", "wannier90_up")
+        down = get_input("Seedname of the spin-down run (--down)", "wannier90_dn")
+    else:
+        seed = get_input("Wannier90 seedname (seedname.wout, seedname_hr.dat)", "wannier90")
     ef = get_input("Fermi level written in the file, eV (--efermi)", "0.0")
     cmd = f"{PYTHON} {script_path} {q(seed)} --efermi {ef}"
-    cmd += formfactor_options([("Radius / sqrt(spread) of each function (--ff-radius)", "--ff-radius", "5.0")])
+    if sp:
+        cmd += f" --down {q(down)}"
+    else:
+        cmd += formfactor_options([("Radius / sqrt(spread) of each function (--ff-radius)", "--ff-radius", "5.0")])
 
     execute_cmd(cmd)
 

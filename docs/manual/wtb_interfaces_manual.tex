@@ -140,7 +140,7 @@ script & code & model & NP & SP & \soc & $\br$ matrix & form factors & route to 
 \file{gpaw2wtb.py}      & GPAW (LCAO)          & S   & \checkmark & \checkmark & \checkmark$^e$ & \checkmark & \checkmark & $H(\bk)$ FT\\
 \file{yaehmop2wtb.py}   & YAeHMOP              & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & $H(\bk)$ FT\\
 \file{paoflow2wtb.py}   & QE + PAOFLOW         & W, S& \checkmark & ---        & in progress & centres & \checkmark & $H(\bk)$ FT\\
-\file{wannier2wtb.py}   & Wannier90            & W   & \checkmark & ---        & \checkmark & Wannier90's & \checkmark & real space\\
+\file{wannier2wtb.py}   & Wannier90            & W   & \checkmark & \checkmark & \checkmark & Wannier90's & \checkmark & real space\\
 \file{phonopy2wtb.py}   & phonopy              & W   & \multicolumn{3}{c}{phonons ($\omega^2$)} & --- & --- & real space\\
 \bottomrule
 \end{tabular}}
@@ -701,6 +701,11 @@ eigenvalues on the mesh equal to GPAW's \code{soc\_eigenstates} within $4.2\time
 \subsection{YAeHMOP --- \file{yaehmop2wtb.py}}
 % ------------------------------------------------------------------
 
+\textbf{YAeHMOP version.} The interface uses the fork \href{https://github.com/ac-dias/yaehmop}{\file{github.com/ac-dias/yaehmop}}
+(branch \code{master}, executable \code{yaehmop}), which adds to YAeHMOP the spin--orbit coupling (\code{-{}-soc} with a
+file of constants $\lambda$ per shell), spin-polarized runs with two parameter tables (\code{-{}-parm-up},
+\code{-{}-parm-down}) and the dumps of $H(\bk)$ and $S(\bk)$ on a list of k points used here.
+
 YAeHMOP (extended H\"uckel, Slater orbitals) writes $H(\bk)$ and $S(\bk)$ (\code{Dump Hamil},
 \code{Dump Overlap}: binary \file{RUN.bind.HAM} and \file{RUN.bind.OV}) on the points of its \code{K points}
 block. The interface is given the \file{.bind} input and finds the outputs next to it.
@@ -774,13 +779,22 @@ Wannier90's own position matrix, used as it is.
         \file{seedname.nnkp} or \code{spinors} of \file{seedname.win} (\code{-{}-type} forces it). Wannier90
         alternates the spin per projection, and the basis file follows that order.
   \item The \code{mr} of the Wannier90 projections is converted to the $(l,m)$ convention of Sec.~\ref{sec:lm}.
-  \item No SP models; the \code{use\_ws\_distance} corrections are not applied.
+  \item Spin-polarized models (\code{-{}-down}): Wannier90 treats the two spin channels in two separate runs
+        (pw2wannier90 with \code{spin\_component = 'up'} and \code{'down'}), one seedname each.
+        \code{wannier2wtb.py seed\_up -{}-down seed\_dn} writes \file{PREFIX-SP.dat} with the WanTiBEXOS header of type
+        \code{SP} followed by the \file{hr.dat} of the up channel and then the one of the down channel, which is the
+        layout \code{wtb.x} reads for \code{DFT= W} (each channel with its own \code{num\_wann} and $\bR$ vectors,
+        joined in spin blocks); \file{basis\_set-SP} (up functions, then down) and, with both \file{\_r.dat} files,
+        the block-diagonal \file{PREFIX-SP\_r.dat}. \code{PREFIX} is the common part of the two seednames
+        (\code{-o} to choose it). The two runs must share the lattice.
+  \item The \code{use\_ws\_distance} corrections are not applied.
   \item \code{-{}-formfactor} integrates the Wannier functions plotted by Wannier90 (\code{wannier\_plot},
         \code{xcrysden}, \code{wannier\_plot\_mode = crystal}, a supercell that holds every function); real
         Wannier functions only.
 \end{itemize}
 
-\textbf{Validation.} GaAs (spinless and spinor).
+\textbf{Validation.} GaAs (spinless and spinor); SP: synthetic two-run model (different number of functions and
+$\bR$ vectors per channel), bands of \code{wtb.x} equal to the two channels together.
 
 \options{wannier2wtb}
 
@@ -1237,6 +1251,7 @@ Model: \file{tb-soc.bin} (binary, \code{PARAMS\_FORMAT= "binary"}). The relativi
 needed for \soc; the \file{*.ion.xml} must be next to the fdf.
 
 \subsection{YAeHMOP (\file{recipes/yaehmop2wtb}, extended H\"uckel+\soc)}
+Needs YAeHMOP from the fork \href{https://github.com/ac-dias/yaehmop}{\file{github.com/ac-dias/yaehmop}}.
 \begin{shell}
 cd yaehmop
 yaehmop --soc MoS2_soc.dat MoS2.bind MoS2_params.dat > yaehmop.log
@@ -1369,7 +1384,7 @@ python3 source/wtb_tbfile.py convert tb-soc.dat tb-soc.bin   # direction from th
 
 Orthogonal basis (Wannier90, PAOFLOW, phonopy): a WanTiBEXOS header followed by Wannier90's \file{seedname\_hr.dat} as it is:
 \begin{filetext}
-SOC                 <- type (NP or SOC)
+SOC                 <- type (NP, SP or SOC)
 0.000000            <- scissor (eV)
 -1.200000           <- Fermi level (eV)
 a1                  <- three lattice vectors (Angstrom)
@@ -1378,7 +1393,9 @@ a3
 <seedname_hr.dat>:  comment line, num_wann, nrpts, the degeneracies of the R vectors
                     (15 per line), then  R1 R2 R3  m  n  Re H_mn(R)  Im H_mn(R)
 \end{filetext}
-Here $\bR$ is in integer units of the lattice vectors and the degeneracy weights enter the Fourier sum. phonopy writes
+For a spin-polarized Wannier90 model (type \code{SP}) the header is followed by the complete \file{hr.dat} of the
+spin-up run and then the complete \file{hr.dat} of the spin-down run. Here $\bR$ is in integer units of the lattice
+vectors and the degeneracy weights enter the Fourier sum. phonopy writes
 $D(\bR)$ in this layout with Fermi level and scissor 0 and \code{ffactor}~1.
 
 \subsection{The basis file \file{basis\_set-<TYPE>}}
