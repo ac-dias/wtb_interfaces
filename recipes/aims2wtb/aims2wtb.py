@@ -10,6 +10,7 @@ from glob import glob
 from itertools import product
 from tabulate import tabulate
 import argparse
+import sys
 
 def print_header():
     print(fr"""
@@ -860,7 +861,8 @@ def write_tb_rowfast(path, kind, lat, cells):
                     f.write(f"{pre}{i + 1}   {j + 1}   {H[i, j].real:.12e}   {H[i, j].imag:.12e}   {S[i, j]:.12e}\n")
 
 
-def main_realspace(filename, directory, name, soc, efermi, nelec):
+def main_realspace(filename, directory, name, soc, efermi, nelec, rmatrix=False, formfactor=False,
+                  mesh=None, ff_ecut=100.0, yes=False):
     """aims2wtb.py --realspace: H(R), S(R) (and the SOC term) from realspace-hs-soc.out"""
     # the atom of each basis function (from control.in/geometry.in) and the wrap of FHI-aims
     radial = read_species_radial_l(os.path.join(directory, "control.in"))
@@ -901,6 +903,512 @@ def main_realspace(filename, directory, name, soc, efermi, nelec):
     print(f"written: {out} (PARAMS_FILE, DFT= S)")
     bname, why = write_basis_set(directory, n, kind)
     print(f"written: {bname}" if bname else f"WARNING: basis_set not written: {why}")
+    if rmatrix or formfactor:
+        basis_quadrature(directory, atoms, data, sign, cells, kind, name, rmatrix, formfactor, mesh, ff_ecut, yes)
+
+
+QUAD_H, QUAD_N = 0.5, 12          # bipolar quadrature: pieces of at most 0.5 A, 12 Gauss points each
+                                   # (MoS2 light: X_ij(R) - X_ji(-R) = R S_ij(R) to 2e-7 A; 1 A, 10 points: 1e-4)
+
+
+def basis_quadrature(directory, atoms, data, sign, cells, kind, name, rmatrix, formfactor, mesh, ff_ecut, yes):
+    """--rmatrix / --formfactor of --realspace: the orbitals rebuilt from 'output basis' and
+    basis-indices.out (aims_sites), integrated by the bipolar quadrature; checked against the S of FHI-aims"""
+    n, nspin, lat, mats = data
+    sites = aims_sites(directory, atoms, mats[(0, 0, 0)][1])
+    xyz = np.array([p for _, p in atoms])
+    ss = np.outer(sign, sign)
+    X, Sq = position_matrix(xyz, lat, sites, list(cells), h=QUAD_H, n=QUAD_N)
+    dS = max(np.abs(Sq[R] - mats[R][1] * ss).max() for R in cells)
+    # FHI-aims integrates S on its own grid: |S_ii - 1| is its integration error (1e-4 with light grids)
+    dself = np.abs(np.diag(mats[(0, 0, 0)][1]) - 1).max()
+    print(f"basis of 'output basis': max |S(quadrature) - S(FHI-aims)| = {dS:.1e} "
+          f"(the grid error of FHI-aims itself, max |S_ii - 1|, is {dself:.1e})")
+    if dS > max(1e-5, 3 * dself):
+        print("WARNING: the rebuilt orbitals do not reproduce the overlap of FHI-aims", file=sys.stderr)
+    if rmatrix:
+        tau = np.repeat(xyz, [s_.norb for s_ in sites], axis=0)
+        dd = np.abs(np.einsum("iic->ic", X[(0, 0, 0)]) - tau).max()
+        dt = 0.0
+        for R in cells:
+            mR = tuple(-x for x in R)
+            if mR in X:
+                Rc = np.array(R) @ lat
+                dt = max(dt, np.abs(X[R] - np.transpose(X[mR], (1, 0, 2)) - Sq[R][:, :, None] * Rc).max())
+        print(f"r checks: max |<i|r|i> - tau_i| = {dd:.1e} A; max |X_ij(R) - X_ji(-R) - R S_ij(R)| = {dt:.1e} A")
+        out = f"{name}-{kind}_r.dat"
+        write_rmatrix(out, {R: X[R] for R in cells}, 1 if kind == "NP" else 2, "output basis")
+        print(f"written: {out} (BSE_CENTER_FILE)")
+    if formfactor:
+        periodic = [np.linalg.norm(v) < 15.0 for v in lat]
+        npd = int(sum(periodic))
+        if periodic != [d < npd for d in range(3)]:
+            raise SystemExit("--formfactor: the vacuum (lattice vectors >= 15 A) must be along the last vectors")
+        out = f"{name}-{kind}_ff.bin"
+        _, dF = formfactor_file(out, xyz, lat, sites, cells, kind, tuple(mesh), ff_ecut, None, yes, npd,
+                                h=QUAD_H, n=QUAD_N)
+        print(f"written: {out} (BSE_FF_FILE; bipolar quadrature); max |F(R;0) - S(R)| = {dF:.1e}")
+
+
+# ------------------------------------------------------------------ basis functions (--rmatrix, --formfactor)
+# The orbitals of FHI-aims are u(r)/r Y_lm. With 'output basis' FHI-aims writes every radial function u(r)
+# (bohr^-1/2) on its logarithmic grid r_i = r_min s^(i-1), one file <type>_<species>_<fn>_<n>_<l>.dat (and
+# kin_<...>.dat, the kinetic term, which sets the cutoff). FHI-aims interpolates them by a natural cubic
+# spline in the grid index (cubic_spline, val_spline at t = 1 + ln(r/r_min)/ln s), the last segment before
+# the first strictly zero point bent into a parabola, and skips a function beyond its outer radius (the
+# last grid point with |u| or |T u| above wave_threshold, 1e-6) (shrink_fixed_basis.f90). The column of
+# each function (atom, type, n, l, m) comes from basis-indices.out ('output h_s_matrices'); two radial
+# functions with the same (type, n, l) on one species are told apart by the on-site overlap of the run.
+AIMS_TYPE = {"at": "atomic", "io": "ionic", "hy": "hydro", "co": "confined", "ga": "gaussian", "st": "sto"}
+
+
+class AimsRadial:
+    """one radial function u(r) of FHI-aims, interpolated as FHI-aims does"""
+
+    def __init__(self, path, threshold=1e-6):
+        r, u = np.loadtxt(path, comments="#", unpack=True)
+        kin = np.loadtxt(os.path.join(os.path.dirname(path), "kin_" + os.path.basename(path)),
+                         comments="#", unpack=True)[1]
+        self.r_min, self.log_s = r[0], np.log(r[1] / r[0])
+        n = len(u)
+        outer = n
+        while outer >= 1 and u[outer - 1] == 0.0:
+            outer -= 1
+        if outer < n:
+            outer += 1
+        # natural cubic spline in the grid index (cubic_spline of FHI-aims): derivatives D from
+        # 2 1 / 1 4 1 / 1 2 against 3(f_{i+1} - f_{i-1})
+        f = u[:outer]
+        m = len(f)
+        rhs = np.empty(m)
+        rhs[0], rhs[-1] = 3 * (f[1] - f[0]), 3 * (f[-1] - f[-2])
+        rhs[1:-1] = 3 * (f[2:] - f[:-2])
+        diag = np.full(m, 4.0)
+        diag[0] = diag[-1] = 2.0
+        for i in range(1, m):                                  # Thomas algorithm
+            w = 1.0 / diag[i - 1]
+            diag[i] -= w
+            rhs[i] -= w * rhs[i - 1]
+        D = np.empty(m)
+        D[-1] = rhs[-1] / diag[-1]
+        for i in range(m - 2, -1, -1):
+            D[i] = (rhs[i] - D[i + 1]) / diag[i]
+        c = np.zeros((n, 4))
+        c[:m - 1, 0] = f[:-1]
+        c[:m - 1, 1] = D[:-1]
+        c[:m - 1, 2] = 3 * (f[1:] - f[:-1]) - 2 * D[:-1] - D[1:]
+        c[:m - 1, 3] = 2 * (f[:-1] - f[1:]) + D[:-1] + D[1:]
+        c[m - 2, 1:] = (-2 * c[m - 2, 0], c[m - 2, 0], 0.0)      # parabola down to the zero point
+        self.c, self.n = c, n
+        big = np.nonzero((np.abs(u) > threshold) | (np.abs(kin) > threshold))[0]
+        self.rc = r[big[-1]] if len(big) else r[0]             # outer radius, bohr
+
+    def u(self, r):
+        """u(r) (bohr^-1/2) at r (bohr), zero beyond the outer radius"""
+        r = np.asarray(r, float)
+        t = 1.0 + np.log(np.maximum(r, 1e-300) / self.r_min) / self.log_s
+        i = np.clip(t.astype(int), 1, self.n - 1)
+        x = t - i
+        c = self.c[i - 1]
+        v = c[..., 0] + x * (c[..., 1] + x * (c[..., 2] + x * c[..., 3]))
+        return np.where(r <= self.rc, v, 0.0)
+
+    def overlap(self, other):
+        """int u_a u_b dr (on the logarithmic grid, Gauss points per grid interval)"""
+        rc = min(self.rc, other.rc)
+        tmax = 1.0 + np.log(rc / self.r_min) / self.log_s
+        x, w = np.polynomial.legendre.leggauss(6)
+        e = np.arange(1.0, np.ceil(tmax) + 1)
+        t = (0.5 * (e[1:] - e[:-1])[:, None] * x + 0.5 * (e[1:] + e[:-1])[:, None]).ravel()
+        wt = np.repeat(0.5 * (e[1:] - e[:-1]), len(x)) * np.tile(w, len(e) - 1)
+        r = self.r_min * np.exp((t - 1) * self.log_s)
+        return float(np.sum(wt * r * self.log_s * self.u(r) * other.u(r)))
+
+
+class AimsSite:
+    """the orbitals of one atom in the column order of the matrices (Angstrom units): R(r) = u(r)/r and the
+    real harmonics of sisl (the sign flip of the Condon-Shortley phase is applied to H, S as well); rc the
+    largest outer radius"""
+
+    def __init__(self, funcs):
+        self.funcs = funcs                                     # [(AimsRadial, l, [m, ...])]
+        self.rc = max(rad.rc for rad, _, _ in funcs) * BOHR_A
+        self.norb = sum(len(ms) for _, _, ms in funcs)
+
+    def values(self, v):
+        d = np.linalg.norm(v, axis=1)
+        uvec = v / np.maximum(d, 1e-12)[:, None]
+        db = np.maximum(d, 1e-12) / BOHR_A
+        out = []
+        for rad, l, ms in self.funcs:
+            R = rad.u(db) / db / BOHR_A ** 1.5
+            Y = ylm_real(l, uvec)
+            out.append(R[None, :] * Y[[m + l for m in ms]])
+        return np.concatenate(out)
+
+
+def ylm_real(l, u):
+    """real spherical harmonics m = -l..l in the convention of sisl (plain Cartesian signs) at the unit
+    vectors u (n, 3): (2l+1, n)"""
+    x, y, z = u[:, 0], u[:, 1], u[:, 2]
+    pi = np.pi
+    if l == 0:
+        return np.full((1, len(x)), np.sqrt(1 / (4 * pi)))
+    if l == 1:
+        return np.sqrt(3 / (4 * pi)) * np.array([y, z, x])
+    if l == 2:
+        return np.array([np.sqrt(15 / (4 * pi)) * x * y, np.sqrt(15 / (4 * pi)) * y * z,
+                         np.sqrt(5 / (16 * pi)) * (3 * z * z - 1), np.sqrt(15 / (4 * pi)) * x * z,
+                         np.sqrt(15 / (16 * pi)) * (x * x - y * y)])
+    if l == 3:
+        return np.array([np.sqrt(35 / (32 * pi)) * y * (3 * x * x - y * y), np.sqrt(105 / (4 * pi)) * x * y * z,
+                         np.sqrt(21 / (32 * pi)) * y * (5 * z * z - 1), np.sqrt(7 / (16 * pi)) * z * (5 * z * z - 3),
+                         np.sqrt(21 / (32 * pi)) * x * (5 * z * z - 1), np.sqrt(105 / (16 * pi)) * z * (x * x - y * y),
+                         np.sqrt(35 / (32 * pi)) * x * (x * x - 3 * y * y)])
+    raise SystemExit(f"l = {l} functions are not supported by --rmatrix/--formfactor")
+
+
+def read_wave_threshold(control):
+    thr = 1e-6
+    for raw in open(control):
+        w = raw.split("#")[0].split()
+        if len(w) > 1 and w[0].lower() == "wave_threshold":
+            thr = float(w[1])
+    return thr
+
+
+def aims_sites(directory, atoms, S0):
+    """AimsSite of every atom from the 'output basis' files and basis-indices.out in directory; S0 the
+    on-site overlap S(R = 0) of the run (columns of FHI-aims, any sign) to tell apart radial functions
+    with the same (type, n, l). Stops when a file is missing."""
+    from itertools import permutations
+    control = os.path.join(directory, "control.in")
+    species = [l.split("#")[0].split()[1] for l in open(control) if l.split("#")[0].split()[:1] == ["species"]]
+    idx = os.path.join(directory, "basis-indices.out")
+    if not os.path.exists(idx):
+        raise SystemExit(f"{idx} not found: run FHI-aims with 'output h_s_matrices' (and 'output basis') "
+                         "for --rmatrix/--formfactor")
+    cols = [l.split() for l in open(idx) if l.split() and l.split()[0].isdigit()]
+    cols = [(c[1], int(c[2]) - 1, int(c[3]), int(c[4]), int(c[5])) for c in cols]   # type, atom, n, l, m
+    thr = read_wave_threshold(control)
+    radials = {}                                               # (species, type, n, l) -> [AimsRadial]
+    for path in sorted(glob(os.path.join(directory, "[a-z][a-z]_*_*_*_?.dat"))):
+        w = os.path.basename(path)[:-4].split("_")
+        if len(w) != 5 or w[0] not in AIMS_TYPE:
+            continue
+        key = (species[int(w[1]) - 1], AIMS_TYPE[w[0]], int(w[3]), L_LETTER[w[4]])
+        radials.setdefault(key, []).append((int(w[2]), path))
+    if not radials:
+        raise SystemExit(f"no radial functions in {directory}: run FHI-aims with 'output basis' for "
+                         "--rmatrix/--formfactor")
+    cache = {}
+
+    def radial(path):
+        if path not in cache:
+            cache[path] = AimsRadial(path, thr)
+        return cache[path]
+
+    sites, col0 = [], 0
+    for ia, (sp, _) in enumerate(atoms):
+        groups = [(i, t, n_, l) for i, (t, at, n_, l, m) in enumerate(cols) if at == ia and m == -l]
+        keys = []
+        for _, t, n_, l in groups:
+            if (t, n_, l) not in keys:
+                keys.append((t, n_, l))
+        chosen = {}                                            # first column -> AimsRadial
+        for key in keys:
+            first = [g[0] for g in groups if g[1:] == key]
+            cand = sorted(radials.get((sp,) + key, []))
+            if len(cand) != len(first):
+                raise SystemExit(f"atom {ia + 1} ({sp}): {len(first)} functions {key} in basis-indices.out, "
+                                 f"{len(cand)} radial files of 'output basis'")
+            if len(cand) == 1:
+                chosen[first[0]] = radial(cand[0][1])
+        for key in keys:                                       # same (type, n, l): match by the on-site S
+            first = [g[0] for g in groups if g[1:] == key]
+            if len(first) == 1:
+                continue
+            l = key[2]
+            fixed = [g[0] for g in groups if g[3] == l and g[0] in chosen]
+            err = None
+            for perm in permutations([radial(p) for _, p in sorted(radials[(sp,) + key])]):
+                trial = dict(zip(first, perm))
+                e = sum(abs(abs(trial[a].overlap(trial[b])) - abs(S0[a + l, b + l])) for a in first for b in first)
+                e += sum(abs(abs(trial[a].overlap(chosen[b])) - abs(S0[a + l, b + l])) for a in first for b in fixed)
+                if err is None or e < err:
+                    err, best = e, trial
+            chosen.update(best)
+        funcs = [(chosen[g[0]], g[3]) for g in groups]
+        sites.append(AimsSite([(rad, l, list(range(-l, l + 1))) for rad, l in funcs]))
+        col0 += sites[-1].norb
+    if col0 != len(cols):
+        raise SystemExit(f"basis-indices.out has {len(cols)} functions, the atoms {col0}")
+    return sites
+
+
+def _gauss(lo, hi, h, n, cuts=()):
+    """Gauss-Legendre on [lo, hi] in pieces split at the cuts (kinks of the integrand), graded near r = 0
+    (0.0025, 0.005, 0.01, ... A: the core functions of the all-electron basis) and of at most h elsewhere"""
+    e = np.concatenate([0.0025 * 2.0 ** np.arange(int(np.log2(h / 0.0025)) + 1),
+                        np.arange(h, hi + h, h), np.asarray(cuts, float)])
+    e = np.unique(np.concatenate([[lo, hi], e[(e > lo + 1e-10) & (e < hi - 1e-10)]]))
+    x, w = np.polynomial.legendre.leggauss(n)
+    half = 0.5 * (e[1:] - e[:-1])[:, None]
+    return (half * x + 0.5 * (e[1:] + e[:-1])[:, None]).ravel(), (half * w).ravel()
+def _quadrature(A, B, Ra, Rb, h, n, nphi=12):
+    """Points and weights over the region where both atoms' orbitals are non-zero:
+    spherical about A for A = B, bipolar (r_a, r_b, phi) about the A-B axis
+    otherwise (volume element r_a r_b / d)."""
+    phi = 2 * np.pi * np.arange(nphi) / nphi
+    d = np.linalg.norm(B - A)
+    if d < 1e-8:
+        r, wr = _gauss(0.0, min(Ra, Rb), h, n)
+        ct, wt = np.polynomial.legendre.leggauss(10)
+        st = np.sqrt(1 - ct ** 2)
+        u = np.stack(np.broadcast_arrays(st[:, None] * np.cos(phi), st[:, None] * np.sin(phi),
+                                         ct[:, None] + 0 * phi), -1).reshape(-1, 3)
+        w = (wt[:, None] + 0 * phi).ravel() * 2 * np.pi / nphi
+        return (A + r[:, None, None] * u[None]).reshape(-1, 3), (wr[:, None] * r[:, None] ** 2 * w).ravel()
+    ez = (B - A) / d
+    t = np.array([1.0, 0, 0]) if abs(ez[0]) < 0.9 else np.array([0, 1.0, 0])
+    ex = t - ez * (t @ ez)
+    ex /= np.linalg.norm(ex)
+    circle = np.cos(phi)[:, None] * ex + np.sin(phi)[:, None] * np.cross(ez, ex)
+    P, W = [], []
+    # the r_b range [|r_a - d|, min(r_a + d, Rb)] has kinks at r_a = d and r_a = Rb - d
+    ra, wa = _gauss(0.0, Ra, h, n, (d, Rb - d))
+    for x, wx in zip(ra, wa):
+        lo, hi = abs(x - d), min(x + d, Rb)
+        if hi - lo < 1e-10:
+            continue
+        rb, wb = _gauss(lo, hi, h, n)
+        z = (x * x - rb * rb + d * d) / (2 * d)
+        rho = np.sqrt(np.clip(x * x - z * z, 0, None))
+        P.append((A + z[:, None, None] * ez + rho[:, None, None] * circle).reshape(-1, 3))
+        W.append(np.repeat(wx * x * rb * wb / d * 2 * np.pi / nphi, nphi))
+    if not P:                               # the spheres barely touch: no common region
+        return np.zeros((0, 3)), np.zeros(0)
+    return np.concatenate(P), np.concatenate(W)
+
+
+def position_matrix(xyz, cell, sites, Rs, h=1.0, n=10):
+    """X[R] = <i,0| r |j,R> (A, absolute) and the overlap of the same quadrature (atom pairs closer
+    than the sum of their cutoffs)"""
+    first = np.cumsum([0] + [s.norb for s in sites])
+    no = int(first[-1])
+    X, Sq = {}, {}
+    for R in Rs:
+        Xr, Sr = np.zeros((no, no, 3)), np.zeros((no, no))
+        for a, A in enumerate(xyz):
+            ia = slice(first[a], first[a + 1])
+            for b, B0 in enumerate(xyz):
+                ib = slice(first[b], first[b + 1])
+                B = B0 + np.array(R) @ cell
+                if np.linalg.norm(B - A) >= sites[a].rc + sites[b].rc:
+                    continue
+                pts, w = _quadrature(A, B, sites[a].rc, sites[b].rc, h, n)
+                fa = sites[a].values(pts - A) * w
+                fb = sites[b].values(pts - B)
+                Sr[ia, ib] = fa @ fb.T
+                for c in range(3):
+                    Xr[ia, ib, c] = (fa * pts[:, c]) @ fb.T
+        X[R], Sq[R] = Xr, Sr
+    return X, Sq
+
+
+def write_rmatrix(path, X, nspin, source):
+    """seedname_r.dat layout (as siesta2wtb.py --rmatrix); r is spin diagonal"""
+    no = next(iter(X.values())).shape[0]
+    zero = np.zeros(3)
+    with open(path, "w") as fh:
+        fh.write(f"aims2wtb.py: <m,0|r|n,R> (Angstrom) of the basis of FHI-aims ({source})\n")
+        fh.write(f"{nspin * no}\n{len(X)}\n")
+        for (r1, r2, r3), Xr in X.items():
+            for s_ in range(nspin):
+                for n_ in range(no):
+                    for s2 in range(nspin):
+                        for m in range(no):
+                            x = Xr[m, n_] if s2 == s_ else zero
+                            fh.write("%5d%5d%5d%5d%5d" % (r1, r2, r3, s2 * no + m + 1, s_ * no + n_ + 1)
+                                     + "".join("%16.10f%16.10f" % (v, 0.0) for v in x) + "\n")
+
+
+# ------------------------------------------------------------------ form factors
+# The Q sets, lattice vectors and the file writer are copied verbatim from wtb_formfactor.py (if they
+# change there, change them here too); the integrals themselves are done by the bipolar quadrature
+# (formfactor_file), not on a grid: the all-electron bases have core functions. F_mn(R; Q) = <m,0|
+# exp(iQ.r) |n,R>, r from the origin of the lattice; Q: the BSE mesh (shortest images, as
+# bse_q_images of WanTiBEXOS) and the G != 0 with hbar^2 G^2/2m <= --ff-ecut. File
+# <name>-<TYPE>_ff.bin: 'WTBFF001'; norb, nR, nQ, ndir, nexc, mesh(3); ecut; lat(3,3); tau(3,norb);
+# R(3,nR); Qc(3,nQ); complex(4) F(norb,norb,nR,nQ).
+
+FF_MAGIC = b"WTBFF001"
+FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
+HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
+TOL_IMG = 1.0e-4                  # bse_q_images
+
+
+def recip(lat):
+    """rows b_i with a_i.b_j = 2 pi delta_ij"""
+    return 2.0 * np.pi * np.linalg.inv(np.asarray(lat, dtype=float)).T
+
+
+def direct_q(lat, mesh):
+    """crystal coordinates of the shortest images q - G of every vector q of
+    the mesh, all images of equal length (the choice of bse_q_images)"""
+    B = recip(lat)
+    mesh = np.asarray(mesh, dtype=int)
+    cand = np.array([(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)], float)
+    out = []
+    for idx in np.ndindex(*mesh):
+        d = np.array(idx, float) / mesh
+        g = np.rint(d) + cand
+        qc = d[None, :] - g
+        ql = np.linalg.norm(qc @ B, axis=1)
+        out.extend(qc[ql <= ql.min() * (1.0 + TOL_IMG) + 1.0e-6])
+    return np.array(out)
+
+
+def exchange_g(lat, ecut):
+    """crystal coordinates (integers) of the G != 0 with hbar^2 G^2/2m <= ecut,
+    by length"""
+    if ecut <= 0:
+        return np.zeros((0, 3))
+    B = recip(lat)
+    gmax = np.sqrt(ecut / HB2M2)
+    n = [int(np.ceil(gmax / np.linalg.norm(b))) + 1 for b in B]
+    h = np.array(np.meshgrid(*[np.arange(-m, m + 1) for m in n], indexing="ij")).reshape(3, -1).T
+    g2 = np.sum((h @ B) ** 2, axis=1)
+    keep = (g2 > 1e-12) & (HB2M2 * g2 <= ecut * (1 + 1e-12))
+    h, g2 = h[keep], g2[keep]
+    return h[np.lexsort((h[:, 2], h[:, 1], h[:, 0], np.round(g2, 9)))].astype(float)
+
+
+def lattice_vectors(lat, tau, radius, periodic=(True, True, True)):
+    """R (units of a_i) for which some pair of orbitals m (cell 0), n (cell R)
+    is closer than radius_m + radius_n, by length"""
+    lat = np.asarray(lat, float)
+    tau = np.asarray(tau, float)
+    radius = np.asarray(radius, float)
+    reach = 2.0 * radius.max() + (np.linalg.norm(np.ptp(tau, axis=0)) if len(tau) > 1 else 0.0)
+    # a box of lattice vectors large enough for that reach
+    recl = np.linalg.norm(recip(lat), axis=1) / (2.0 * np.pi)       # 1/(plane spacing)
+    nmax = [int(np.ceil(reach * recl[i])) + 1 if periodic[i] else 0 for i in range(3)]
+    R = np.array(np.meshgrid(*[np.arange(-m, m + 1) for m in nmax], indexing="ij")).reshape(3, -1).T
+    # per species-free test: the shortest orbital distance for each R
+    d = (R @ lat)[:, None, None, :] + tau[None, None, :, :] - tau[None, :, None, :]
+    ok = (np.linalg.norm(d, axis=-1) < radius[None, :, None] + radius[None, None, :]).any(axis=(1, 2))
+    R = R[ok]
+    return R[np.lexsort((R[:, 2], R[:, 1], R[:, 0], np.abs(R).sum(axis=1)))]
+
+
+def ff_file_size(norb, nR, nQ):
+    header = 8 + 8 * 4 + 8 + 9 * 8 + 3 * 8 * norb + 3 * 4 * nR + 3 * 8 * nQ
+    return header + 8 * norb * norb * nR * nQ
+
+
+def confirm_size(path, norb, nR, nQ, yes, ndir=None, nexc=None, hint=""):
+    """print the size the form-factor file will have; above FF_LIMIT ask (or stop)"""
+    size = ff_file_size(norb, nR, nQ)
+    parts = "" if ndir is None else " ({} direct, {} exchange)".format(ndir, nexc)
+    print("form factors: {} will take {:.3f} GB: {} orbitals, {} lattice vectors, {} Q vectors{}".format(
+        path, size / 1e9, norb, nR, nQ, parts), flush=True)
+    if size <= FF_LIMIT or yes:
+        return True
+    msg = "{} would take {:.2f} GB, more than 1 GB".format(path, size / 1e9)
+    if sys.stdin is not None and sys.stdin.isatty():
+        ans = input(msg + ". Write it? [y/N] ")
+        if ans.strip().lower() in ("y", "yes"):
+            return True
+        raise SystemExit("stopped before computing the form factors")
+    raise SystemExit(msg + "; run again with --yes to write it anyway (or reduce --mesh or --ff-ecut"
+                     + hint + ")")
+
+
+class FFWriter:
+    """the form-factor file: header, then F on a memory map filled pair by pair"""
+
+    def __init__(self, path, lat, tau, R, Qc, ndir, mesh, ecut):
+        norb, nR, nQ = len(tau), len(R), len(Qc)
+        self.shape = (nQ, nR, norb, norb)            # C order: m fastest = F(m,n,iR,iQ)
+        with open(path, "wb") as f:
+            f.write(FF_MAGIC)
+            np.array([norb, nR, nQ, ndir, nQ - ndir, *mesh], dtype="<i4").tofile(f)
+            np.array([ecut], dtype="<f8").tofile(f)
+            np.asarray(lat, dtype="<f8").tofile(f)
+            np.asarray(tau, dtype="<f8").tofile(f)
+            np.asarray(R, dtype="<i4").tofile(f)
+            np.asarray(Qc, dtype="<f8").tofile(f)
+            self.offset = f.tell()
+            f.truncate(self.offset + 8 * int(np.prod(self.shape)))
+        self.F = np.memmap(path, dtype="<c8", mode="r+", offset=self.offset, shape=self.shape)
+
+    def close(self):
+        self.F.flush()
+        del self.F
+
+
+def read_ff(path):
+    """the arrays of a form-factor file; F as a read-only memory map (nQ, nR, n, m)"""
+    with open(path, "rb") as f:
+        if f.read(8) != FF_MAGIC:
+            raise ValueError("{} is not a WanTiBEXOS form-factor file".format(path))
+        norb, nR, nQ, ndir, nexc, m1, m2, m3 = np.fromfile(f, dtype="<i4", count=8)
+        ecut = float(np.fromfile(f, dtype="<f8", count=1)[0])
+        lat = np.fromfile(f, dtype="<f8", count=9).reshape(3, 3)
+        tau = np.fromfile(f, dtype="<f8", count=3 * norb).reshape(norb, 3)
+        R = np.fromfile(f, dtype="<i4", count=3 * nR).reshape(nR, 3)
+        Qc = np.fromfile(f, dtype="<f8", count=3 * nQ).reshape(nQ, 3)
+        off = f.tell()
+    F = np.memmap(path, dtype="<c8", mode="r", offset=off, shape=(nQ, nR, norb, norb))
+    return {"lat": lat, "tau": tau, "R": R, "Qc": Qc, "ndir": int(ndir), "nexc": int(nexc),
+            "mesh": (int(m1), int(m2), int(m3)), "ecut": ecut, "F": F}
+
+
+def formfactor_file(path, xyz, cell, sites, cells, kind, mesh, ecut, spacing, yes, npd, h=1.0, n=10):
+    """Writes <name>-<TYPE>_ff.bin (the same F on both spin blocks for SP) by the bipolar quadrature
+    of position_matrix with the weight exp(iQ.r): the all-electron bases of FHI-aims have core
+    functions (width ~0.01 A) that no real-space grid resolves, and the quadrature,
+    graded at the nuclei, does (its overlap reproduces the one of FHI-aims). Q sets and file as above.
+    Returns None and the largest |F(R; 0) - S(R)| over the R of both."""
+    nspin = 1 if kind == "NP" else 2
+    first = np.cumsum([0] + [s_.norb for s_ in sites])
+    no = int(first[-1])
+    tau = np.repeat(xyz, [s_.norb for s_ in sites], axis=0)
+    rad = np.repeat([s_.rc for s_ in sites], [s_.norb for s_ in sites])
+    R = lattice_vectors(cell, tau, rad, periodic=[d < npd for d in range(3)])
+    Qd, Qe = direct_q(cell, mesh), exchange_g(cell, ecut)
+    Qc = np.vstack([Qd, Qe])
+    confirm_size(path, nspin * no, len(R), len(Qc), yes, len(Qd), len(Qe))
+    Qcart = Qc @ recip(cell)                                   # 1/A
+    writer = FFWriter(path, cell, np.vstack([tau] * nspin), R, Qc, len(Qd), mesh, ecut)
+    for iR, Rv in enumerate(R):
+        for a, A in enumerate(xyz):
+            ia = np.arange(first[a], first[a + 1])
+            for b, B0 in enumerate(xyz):
+                ib = np.arange(first[b], first[b + 1])
+                B = B0 + np.asarray(Rv) @ cell
+                if np.linalg.norm(B - A) >= sites[a].rc + sites[b].rc:
+                    continue
+                pts, w = _quadrature(A, B, sites[a].rc, sites[b].rc, h, n)
+                if not len(w):
+                    continue
+                fa = sites[a].values(pts - A) * w                 # (na, P)
+                fb = sites[b].values(pts - B)                     # (nb, P)
+                ph = np.exp(1j * pts @ Qcart.T)                   # (P, nQ)
+                F = np.einsum("mp,np,pq->qnm", fa, fb, ph, optimize=True).astype(np.complex64)
+                for s_ in range(nspin):
+                    writer.F[:, iR, (ib + s_ * no)[:, None], (ia + s_ * no)[None, :]] = F
+    writer.close()
+    ff = read_ff(path)
+    iq0 = int(np.argmin(np.abs(Qd).sum(axis=1)))
+    dS = 0.0
+    for iR, Rv in enumerate(R):
+        c = cells.get(tuple(int(x) for x in Rv))
+        if c is not None:
+            dS = max(dS, float(np.abs(np.asarray(ff["F"][iq0, iR]).T[:no, :no] - c[1][:no, :no]).max()))
+    return None, dS
+
 
 
 def main():
@@ -929,6 +1437,17 @@ def main():
                         help='--realspace: energy zero in eV [midgap, or Fermi level, of a k mesh]')
     parser.add_argument('--nelec', type=float, default=None,
                         help='--realspace: number of electrons for the Fermi level [read from aims.out]')
+    parser.add_argument('--rmatrix', action='store_true',
+                        help="--realspace: also write <name>-<TYPE>_r.dat, <m,0|r|n,R> of the basis (needs 'output basis' and "
+                             "'output h_s_matrices' in the run: the radial functions and basis-indices.out)")
+    parser.add_argument('--formfactor', action='store_true',
+                        help="--realspace: also write <name>-<TYPE>_ff.bin, the form factors <m,0|exp(iQ.r)|n,R> of the basis "
+                             "for the BSE (same files as --rmatrix; needs --mesh)")
+    parser.add_argument('--mesh', type=int, nargs=3, default=None, metavar=('NGX', 'NGY', 'NGZ'),
+                        help='--formfactor: the k-point mesh of the BSE (required)')
+    parser.add_argument('--ff-ecut', type=float, default=100.0,
+                        help='--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV [100]')
+    parser.add_argument('--yes', action='store_true', help='--formfactor: write the file even when it exceeds 1 GB')
     parser.add_argument('--directory', type=str, default='.', help='--wtb/--realspace: folder with the FHI-aims outputs, control.in and geometry.in [.]')
     parser.add_argument('--shift', action='store_true', help='--kpoints/--wtb: use a shifted Monkhorst-Pack mesh [not shifted, Gamma-centred]')
     parser.add_argument('--method', choices=['vec', 'std'], default='vec',
@@ -945,8 +1464,13 @@ def main():
     if (args.kpoints or args.wtb) and args.nk is None:
         parser.error("--nk is required with --kpoints and --wtb")
 
+    if (args.rmatrix or args.formfactor) and not args.realspace:
+        parser.error("--rmatrix and --formfactor work with --realspace")
+    if args.formfactor and args.mesh is None:
+        parser.error("--formfactor needs --mesh NGX NGY NGZ")
     if args.realspace:
-        main_realspace(args.realspace, args.directory, args.name, not args.no_soc, args.efermi, args.nelec)
+        main_realspace(args.realspace, args.directory, args.name, not args.no_soc, args.efermi, args.nelec,
+                       args.rmatrix, args.formfactor, args.mesh, args.ff_ecut, args.yes)
     elif args.kpoints:
         main_generator_kpoints(args.nk,args.shift)
 

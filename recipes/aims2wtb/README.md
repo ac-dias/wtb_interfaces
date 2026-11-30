@@ -107,7 +107,7 @@ potential reference): align them at one k point before comparing with `band100*.
 
 All the options of the converter, as printed by its `--help` (the converter is the `.py` file of this recipe; the defaults are in brackets).
 
-This recipe uses `--kpoints`, `--wtb`, `--nk`, `--shift` and `--directory`; `--realspace`, `--no-soc`, `--name`, `--efermi` and `--nelec` belong to the patched route ([`../aims2wtb-patch`](../aims2wtb-patch/)).
+This recipe uses `--kpoints`, `--wtb`, `--nk`, `--shift` and `--directory`; `--realspace`, `--no-soc`, `--name`, `--efermi`, `--nelec`, `--rmatrix`, `--formfactor`, `--mesh`, `--ff-ecut` and `--yes` belong to the patched route ([`../aims2wtb-patch`](../aims2wtb-patch/)).
 
 
 | option | value | what it does |
@@ -120,6 +120,11 @@ This recipe uses `--kpoints`, `--wtb`, `--nk`, `--shift` and `--directory`; `--r
 | `--name` | NAME | --realspace: prefix of the tight-binding file [aims] |
 | `--efermi` | EFERMI | --realspace: energy zero in eV [midgap, or Fermi level, of a k mesh] |
 | `--nelec` | NELEC | --realspace: number of electrons for the Fermi level [read from aims.out] |
+| `--rmatrix` | — | --realspace: also write &lt;name&gt;-&lt;TYPE&gt;_r.dat, &lt;m,0\|r\|n,R&gt; of the basis (needs 'output basis' and 'output h_s_matrices' in the run: the radial functions and basis-indices.out) |
+| `--formfactor` | — | --realspace: also write &lt;name&gt;-&lt;TYPE&gt;_ff.bin, the form factors &lt;m,0\|exp(iQ.r)\|n,R&gt; of the basis for the BSE (same files as --rmatrix; needs --mesh) |
+| `--mesh` | NGX NGY NGZ | --formfactor: the k-point mesh of the BSE (required) |
+| `--ff-ecut` | FF_ECUT | --formfactor: exchange term up to hbar^2 G^2/2m &lt;= this, eV [100] |
+| `--yes` | — | --formfactor: write the file even when it exceeds 1 GB |
 | `--directory` | DIRECTORY | --wtb/--realspace: folder with the FHI-aims outputs, control.in and geometry.in [.] |
 | `--shift` | — | --kpoints/--wtb: use a shifted Monkhorst-Pack mesh [not shifted, Gamma-centred] |
 | `--method` | vec\|std | --wtb: Fourier transform implementation, vec (vectorized, fast) or std (plain loops; same result) [vec] |

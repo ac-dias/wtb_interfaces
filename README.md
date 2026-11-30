@@ -48,7 +48,7 @@ lengths in Å; the energy zero written in the files is the Fermi level (midgap f
 
 | interface | code | model | NP | SP | SOC | position matrix | form factors |
 |-----------|------|:-----:|:--:|:--:|:---:|:---------------:|:------------:|
-| [`aims2wtb.py`](source/aims2wtb.py) | FHI-aims | S | ✓ | ✓ | ✓ ¹ | — | — |
+| [`aims2wtb.py`](source/aims2wtb.py) | FHI-aims | S | ✓ | ✓ | ✓ ¹ | ✓ ¹ | ✓ ¹ |
 | [`crystal2wtb.py`](source/crystal2wtb.py) | CRYSTAL | S | ✓ | ✓ | ✓ ² | — | — |
 | [`dftb2wtb.py`](source/dftb2wtb.py) | DFTB+ | S | ✓ | ✓ | ✓ ³ | ✓ ⁴ | ✓ ⁴ |
 | [`siesta2wtb.py`](source/siesta2wtb.py) | SIESTA (via sisl) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -63,7 +63,7 @@ lengths in Å; the energy zero written in the files is the Fermi level (midgap f
 | [`wannier2wtb.py`](source/wannier2wtb.py) | Wannier90 | W | ✓ | ✓ | ✓ | Wannier90's own | ✓ ⁵ |
 | [`phonopy2wtb.py`](source/phonopy2wtb.py) | phonopy | W (ω²) | phonons | — | — | — | — |
 
-¹ with the FHI-aims patch of this repository (`patches/fhi-aims`). ² post-SCF, spin-orbit part of the effective
+¹ with the FHI-aims patch of this repository (`patches/fhi-aims`), `--realspace` route. ² post-SCF, spin-orbit part of the effective
 core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB+ from the `SpinOrbit` block.
 ⁴ exact with the basis functions of the Slater-Koster set; an approximate position matrix without them.
 ⁵ real Wannier functions (no spinors).
@@ -78,12 +78,19 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
   transform on the mesh (`--wtb`, NP/SP). With the patch of this repository (`output realspace_hs_soc`), FHI-aims
   writes H(R), S(R) and the spin-orbit operator of every cell in real space, and `--realspace` writes the model
   with SOC (or without, `--no-soc`).
+- **Position matrix and form factors** (`--realspace --rmatrix`, `--formfactor --mesh ...`): add `output basis` and
+  `output h_s_matrices` to `control.in`. The interface rebuilds the orbitals u(r)/r Y_lm from the radial functions
+  FHI-aims writes (interpolated exactly as FHI-aims does), matches them to the columns through `basis-indices.out`,
+  and integrates by bipolar quadrature (the all-electron core functions are too compact for a grid). The overlap
+  of the rebuilt orbitals is printed against FHI-aims's; their difference is FHI-aims's own grid error (its
+  max |S_ii − 1|, ~1e-4 with `light` grids, ~1e-6 with dense ones).
 - **Handled conventions:** the cells refer to atoms wrapped into (−½, ½]; the real harmonics carry the
   Condon-Shortley phase (orbital signs are flipped so that the basis names are exact).
 - **Limitations:** SOC needs the patched FHI-aims (see [`patches/fhi-aims/PATCH_README.md`](patches/fhi-aims/PATCH_README.md));
   the range of H(R) in the `--wtb` route is set by the k mesh; FHI-aims SOC is second-variational (compare with
-  `calculate_all_eigenstates`); no position matrix or form factors.
-- **Validated:** MoS₂ with SOC, bands equal to FHI-aims' within 1.3e-6 eV.
+  `calculate_all_eigenstates`); position matrix and form factors only in the `--realspace` route.
+- **Validated:** MoS₂ with SOC, bands equal to FHI-aims' within 1.3e-6 eV; graphene (dense grid), overlap of the
+  rebuilt orbitals and F(R; 0) equal to FHI-aims's S within 2.6e-6.
 
 ### CRYSTAL — `crystal2wtb.py`, `crystal2wtb-soc.py`
 
@@ -291,7 +298,3 @@ Python as the menu. If PySCF or GPAW live in another Python, point the menu to i
   orders or signs (ABACUS, FHI-aims, OpenMX, CRYSTAL, Quantum ESPRESSO) are converted or named accordingly.
 - **Phases:** H(k) = Σ_R e^{ik·R} H(R), with H_ij(R) = ⟨i,0|H|j,R⟩ (lattice vectors only).
 - **File order:** in the text `DFT= S` files the row index runs fastest, as WanTiBEXOS reads them.
-
-## Credits
-
-`dftb2wtb.py` was originally written by Dr. Carlos Maciel O. Bastos (University of Brasília, UnB).

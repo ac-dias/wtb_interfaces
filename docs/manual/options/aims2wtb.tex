@@ -8,6 +8,11 @@
 \texttt{-{}-name} & \texttt{NAME} & -{}-realspace: prefix of the tight-binding file [aims] \\
 \texttt{-{}-efermi} & \texttt{EFERMI} & -{}-realspace: energy zero in eV [midgap, or Fermi level, of a k mesh] \\
 \texttt{-{}-nelec} & \texttt{NELEC} & -{}-realspace: number of electrons for the Fermi level [read from aims.out] \\
+\texttt{-{}-rmatrix} & --- & -{}-realspace: also write \textless{}name\textgreater{}-\textless{}TYPE\textgreater{}\_r.dat, \textless{}m,0\textbar{}r\textbar{}n,R\textgreater{} of the basis (needs 'output basis' and 'output h\_s\_matrices' in the run: the radial functions and basis-indices.out) \\
+\texttt{-{}-formfactor} & --- & -{}-realspace: also write \textless{}name\textgreater{}-\textless{}TYPE\textgreater{}\_ff.bin, the form factors \textless{}m,0\textbar{}exp(iQ.r)\textbar{}n,R\textgreater{} of the basis for the BSE (same files as -{}-rmatrix; needs -{}-mesh) \\
+\texttt{-{}-mesh} & \texttt{NGX NGY NGZ} & -{}-formfactor: the k-point mesh of the BSE (required) \\
+\texttt{-{}-ff-ecut} & \texttt{FF\_ECUT} & -{}-formfactor: exchange term up to hbar\textasciicircum{}2 G\textasciicircum{}2/2m \textless{}= this, eV [100] \\
+\texttt{-{}-yes} & --- & -{}-formfactor: write the file even when it exceeds 1 GB \\
 \texttt{-{}-directory} & \texttt{DIRECTORY} & -{}-wtb/-{}-realspace: folder with the FHI-aims outputs, control.in and geometry.in [.] \\
 \texttt{-{}-shift} & --- & -{}-kpoints/-{}-wtb: use a shifted Monkhorst-Pack mesh [not shifted, Gamma-centred] \\
 \texttt{-{}-method} & \texttt{vec\textbar{}std} & -{}-wtb: Fourier transform implementation, vec (vectorized, fast) or std (plain loops; same result) [vec] \\

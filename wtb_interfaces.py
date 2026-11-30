@@ -84,7 +84,7 @@ def yes_no(title, default_yes=False):
     return menu_choice(title, opts, 2 if default_yes else 1)
 
 def formfactor_options(extra):
-    """The --formfactor options shared by siesta2wtb, wannier2wtb, paoflow2wtb, yaehmop2wtb, openmx2wtb, cp2k2wtb, abacus2wtb, pyscf2wtb and gaussian2wtb.
+    """The --formfactor options shared by siesta2wtb, wannier2wtb, paoflow2wtb, yaehmop2wtb, openmx2wtb, cp2k2wtb, abacus2wtb, pyscf2wtb, gaussian2wtb and aims2wtb.
     extra: [(prompt, flag, default)] specific to each script (blank answer = not passed)."""
     if not yes_no("Also write the BSE form factors (--formfactor)?"):
         return ""
@@ -106,7 +106,8 @@ def run_aims():
     
     task_options = [
         ("Generate WTB Hamiltonian (--wtb)", "--wtb"),
-        ("Generate K-points (--kpoints)", "--kpoints")
+        ("Generate K-points (--kpoints)", "--kpoints"),
+        ("Real-space H(R), S(R) and SOC of the patched FHI-aims (--realspace)", "--realspace")
     ]
     task = menu_choice("Task Selection", task_options, 1)
     
@@ -115,7 +116,21 @@ def run_aims():
     # Captura a pasta atual de onde o usuário rodou o comando no terminal
     current_working_dir = os.getcwd()
     
-    if task == "--wtb":
+    if task == "--realspace":
+        print(" The run needs the patched FHI-aims (patches/fhi-aims) with 'output realspace_hs_soc'; for the position")
+        print(" matrix and form factors also 'output basis' and 'output h_s_matrices'")
+        directory = get_input("Directory path (--directory)", current_working_dir)
+        fname = get_input("File written by the patched FHI-aims", "realspace-hs-soc.out")
+        cmd += f" {q(fname)} --directory {q(directory)}"
+        if not yes_no("Include the spin-orbit term (no: --no-soc)?", True):
+            cmd += " --no-soc"
+        ef = get_input("Energy zero in eV (--efermi) [blank: midgap/Fermi level of a k mesh]", "")
+        if ef:
+            cmd += f" --efermi {ef}"
+        if yes_no("Also write the position matrix (--rmatrix)?"):
+            cmd += " --rmatrix"
+        cmd += formfactor_options([])
+    elif task == "--wtb":
         directory = get_input("Directory path (--directory)", current_working_dir)
         nk = get_input("K-points grid (--nk)", "1 1 1")
         scissor = get_input("Scissor operator (--scissor)", "0.00000")

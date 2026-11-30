@@ -1,5 +1,6 @@
-# 1) H(R), S(R) and the SOC matrix of every cell for aims2wtb.py --realspace (needs the patched FHI-aims:
-#    module fhi-aims-2026-fork, patches/fhi-aims)
+# 1) H(R), S(R) and the SOC matrix of every cell for aims2wtb.py --realspace (needs the patched FHI-aims,
+#    patches/fhi-aims); output basis + output h_s_matrices: the radial functions and basis-indices.out for
+#    --rmatrix/--formfactor
 xc                    pbe
 relativistic          atomic_zora scalar
 occupation_type       gaussian 0.01
@@ -10,6 +11,8 @@ include_spin_orbit    non_self_consistent
 calculate_all_eigenstates
 k_grid                9 9 1
 output realspace_hs_soc
+output basis
+output h_s_matrices
 
   species        Mo
 #     global species definitions

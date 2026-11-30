@@ -663,7 +663,7 @@ def formfactor_file(path, xyz, cell, sites, cells, kind, mesh, ecut, spacing, ye
     for iR, Rv in enumerate(R):
         c = cells.get(tuple(int(x) for x in Rv))
         if c is not None:
-            dS = max(dS, float(np.abs(np.asarray(ff["F"][iq0, iR]).T - c[1][:no, :no]).max()))
+            dS = max(dS, float(np.abs(np.asarray(ff["F"][iq0, iR]).T[:no, :no] - c[1][:no, :no]).max()))
     return None, dS
 
 

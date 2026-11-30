@@ -128,7 +128,7 @@ and the form factors are obtained (Secs.~\ref{sec:rmatrix} and \ref{sec:ff}), ho
 \toprule
 script & code & model & NP & SP & \soc & $\br$ matrix & form factors & route to $H(\bR)$\\
 \midrule
-\file{aims2wtb.py}      & FHI-aims             & S   & \checkmark & \checkmark & \checkmark$^a$ & --- & --- & $H(\bk)$ FT / real space$^a$\\
+\file{aims2wtb.py}      & FHI-aims             & S   & \checkmark & \checkmark & \checkmark$^a$ & \checkmark$^a$ & \checkmark$^a$ & $H(\bk)$ FT / real space$^a$\\
 \file{crystal2wtb.py}   & CRYSTAL              & S   & \checkmark & \checkmark & \checkmark$^b$ & --- & --- & real space\\
 \file{dftb2wtb.py}      & DFTB+                & S   & \checkmark & \checkmark & \checkmark$^c$ & \checkmark$^d$ & \checkmark$^d$ & real space\\
 \file{siesta2wtb.py}    & SIESTA (sisl)        & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
@@ -145,7 +145,7 @@ script & code & model & NP & SP & \soc & $\br$ matrix & form factors & route to 
 \bottomrule
 \end{tabular}}
 \end{center}
-{\footnotesize $^a$ with the FHI-aims patch of this repository (\file{patches/fhi-aims}).
+{\footnotesize $^a$ with the FHI-aims patch of this repository (\file{patches/fhi-aims}), route \code{-{}-realspace}.
 $^b$ post-SCF \soc{} of the effective core potentials, \file{crystal2wtb-soc.py}.
 $^c$ on-site \soc{} of DFTB+, rebuilt from the \code{SpinOrbit} block.
 $^d$ needs the basis functions of the Slater--Koster set (\code{-{}-wfc}); approximate position matrix without them.
@@ -414,10 +414,28 @@ dependent functions and the count does not match, the basis file is skipped with
 
 \textbf{Peculiarities.} FHI-aims applies \soc{} in second variation on the computed states: to compare with its
 own \soc{} bands use \code{calculate\_all\_eigenstates}. The bands FHI-aims prints for periodic systems are shifted
-by a constant (its potential reference): align them at one k point. No position matrix or form factors.
+by a constant (its potential reference): align them at one k point.
+
+\textbf{Position matrix and form factors (\code{-{}-realspace} only).} With \code{-{}-rmatrix} and
+\code{-{}-formfactor -{}-mesh \dots} the interface rebuilds the orbitals $u(r)/r\,Y_{lm}$ of the run. Two more
+keywords in \file{control.in} are needed: \code{output basis} (FHI-aims writes every radial function $u(r)$ on its
+logarithmic grid, \file{<type>\_<species>\_<fn>\_<n>\_<l>.dat}, and its kinetic term, \file{kin\_<\dots>.dat}) and
+\code{output h\_s\_matrices} (\file{basis-indices.out}: type, atom, $n$, $l$, $m$ of every column). The radial
+functions are interpolated exactly as FHI-aims does (\file{shrink\_fixed\_basis.f90}): a natural cubic spline in the
+grid index $t=1+\ln(r/r_{\min})/\ln s$, the last segment before the first zero bent into a parabola, and zero beyond
+the outer radius (the last grid point where $|u|$ or $|T u|$ exceeds \code{wave\_threshold}, $10^{-6}$). Each column
+is matched to its radial function by (species, type, $n$, $l$); two radial functions with the same key are told
+apart by the on-site overlap of the run. This identification is internal: the basis file still gives only the type
+of the orbital. The integrals use the bipolar quadrature (Sec.~\ref{sec:rmatrix}), because the all-electron core
+functions are too compact for a grid. The script prints the overlap of the rebuilt orbitals against the $S$ of
+FHI-aims. FHI-aims integrates $S$ on its own grid, so their difference is FHI-aims' grid error, which the script
+prints too (its $\max|S_{ii}-1|$: $\sim10^{-4}$ with \code{light} grids, $\sim10^{-6}$ with dense ones).
 
 \textbf{Validation.} MoS$_2$: \soc{} and scalar bands of the real-space model equal to FHI-aims' within
-$1.3\times10^{-6}$ eV; spin splitting at K 0.1460 eV (FHI-aims 0.1459 eV).
+$1.3\times10^{-6}$ eV; spin splitting at K 0.1460 eV (FHI-aims 0.1459 eV). Rebuilt orbitals: graphene with a dense
+grid (\code{radial\_multiplier 4}, 974 angular points), overlap and $F(\bR;0)$ equal to FHI-aims' $S$ within
+$2.6\times10^{-6}$ (its own $\max|S_{ii}-1|$); MoS$_2$ \code{light}, $\langle i|\br|i\rangle=\boldsymbol\tau_i$ within
+$2\times10^{-7}$ \ang{} and the translation relation of $\mathbf X$ within $2\times10^{-7}$ \ang.
 
 \options{aims2wtb}
 
@@ -979,11 +997,14 @@ relativistic            atomic_zora scalar
 include_spin_orbit      non_self_consistent
 calculate_all_eigenstates          # only to compare with FHI-aims' own SOC bands
 output                  realspace_hs_soc
+output                  basis           # only for --rmatrix/--formfactor: the radial functions
+output                  h_s_matrices    # only for --rmatrix/--formfactor: basis-indices.out
 \end{filetext}
 then
 \begin{shell}
 python3 aims2wtb.py --realspace realspace-hs-soc.out --directory .   # aims-SOC.dat, basis_set-SOC
 python3 aims2wtb.py --realspace --no-soc --directory .               # aims-NP.dat (or SP), no SOC
+python3 aims2wtb.py --realspace --rmatrix --formfactor --mesh 12 12 1   # + aims-SOC_r.dat, _ff.bin
 \end{shell}
 Restrictions: periodic systems only, and without \code{use\_local\_index} (the same condition as
 \code{output h\_s\_matrices}); otherwise the routine prints a warning and writes nothing. The full description is in
@@ -1020,10 +1041,10 @@ from the code's $S$.
 \subsection{How each interface obtains it}
 
 \begin{description}
-  \item[Bipolar quadrature] (SIESTA, CP2K, Gaussian, YAeHMOP, GPAW, DFTB+ with \code{-{}-rmatrix wfc}). The
+  \item[Bipolar quadrature] (SIESTA, CP2K, Gaussian, YAeHMOP, GPAW, FHI-aims, DFTB+ with \code{-{}-rmatrix wfc}). The
     basis functions are rebuilt from the radial functions of the code (SIESTA: \file{*.ion.xml}; CP2K and Gaussian:
-    contracted Gaussians from the basis file or the \file{.fchk}; YAeHMOP: Slater orbitals; GPAW: \code{bf\_j}; DFTB+:
-    the functions of the Slater--Koster set) times real harmonics. Each atom pair is integrated over the region where
+    contracted Gaussians from the basis file or the \file{.fchk}; YAeHMOP: Slater orbitals; GPAW: \code{bf\_j};
+    FHI-aims: the radial functions of \code{output basis}; DFTB+: the functions of the Slater--Koster set) times real harmonics. Each atom pair is integrated over the region where
     both orbitals can be non-zero: for two centres A, B in bipolar coordinates $(r_a,r_b,\varphi)$ about the A--B axis,
     volume element $r_ar_b/d\;dr_a\,dr_b\,d\varphi$; for one centre in spherical coordinates. The angular integrands are
     trigonometric polynomials of low degree, integrated exactly by uniform rules; $r_a$, $r_b$ use Gauss--Legendre on
@@ -1041,7 +1062,7 @@ from the code's $S$.
     orthonormal; no inter-orbital dipoles).
   \item[Mulliken approximation] (DFTB+ \code{-{}-rmatrix mulliken}): $\mathbf X_{ij}(\bR)\approx\frac12(\boldsymbol\tau_i
     +\boldsymbol\tau_j+\bR)\,S_{ij}(\bR)$, with no extra file but without the on-site dipoles.
-  \item[Not available]: FHI-aims, CRYSTAL, phonopy.
+  \item[Not available]: CRYSTAL, phonopy.
 \end{description}
 
 % ==================================================================
@@ -1089,13 +1110,13 @@ ask), unless \code{-{}-yes} is given. The values are stored in single precision.
     the supercell of the k mesh, the plotted Wannier functions) over the box around both spheres, so that the tail of
     each is kept where the other is large (\code{-{}-ff-tail}, \code{-{}-ff-radius}). Checked by $F(\bR;0)$ against
     $S$: $10^{-5}$ for the default spacings.
-  \item[Bipolar quadrature with weight $e^{i\bQ\cdot\br}$] (Gaussian, DFTB+). The quadrature of
-    Sec.~\ref{sec:rmatrix} with the phase in the integrand. It is needed for all-electron Gaussian bases, whose core
-    functions (exponents of thousands of bohr$^{-2}$, width $\sim0.01$ \ang) no practical grid resolves (error 0.39 on
+  \item[Bipolar quadrature with weight $e^{i\bQ\cdot\br}$] (Gaussian, FHI-aims, DFTB+). The quadrature of
+    Sec.~\ref{sec:rmatrix} with the phase in the integrand. It is needed for all-electron bases (Gaussian's, and the
+    numeric orbitals of FHI-aims), whose core functions (exponents of thousands of bohr$^{-2}$, width $\sim0.01$ \ang) no practical grid resolves (error 0.39 on
     a grid, $3\times10^{-8}$ with the quadrature).
   \item[Analytic Fourier transform] (PySCF, default): the product of two Gaussians is a Gaussian, whose Fourier
     transform is analytic (\code{pyscf.gto.ft\_ao}): exact and fast.
-  \item[Not available]: FHI-aims and CRYSTAL (pending), phonopy.
+  \item[Not available]: CRYSTAL (pending), phonopy.
 \end{description}
 
 % ==================================================================
@@ -1177,7 +1198,8 @@ python3 ../aims2wtb.py --realspace realspace-hs-soc.out --directory ../aims/1_re
 cd ../aims/2_bands && qsub run_aims.pbs        # band100*.out (SOC), band100*.out.no_soc
 \end{shell}
 Model: \file{aims-SOC.dat}; \code{-{}-no-soc} gives \file{aims-NP.dat}. \file{control.in} has
-\code{include\_spin\_orbit non\_self\_consistent}, \code{calculate\_all\_eigenstates}, \code{output realspace\_hs\_soc}.
+\code{include\_spin\_orbit non\_self\_consistent}, \code{calculate\_all\_eigenstates}, \code{output realspace\_hs\_soc}, and \code{output basis} and \code{output h\_s\_matrices} for the optional \code{-{}-rmatrix} and
+\code{-{}-formfactor}.
 
 \subsection{CRYSTAL (\file{recipes/crystal2wtb}, PBE+\soc{} of the ECPs)}
 \begin{shell}
@@ -1457,10 +1479,5 @@ For SP and \soc{} models \code{norb} is the full $2n$: the operator is spin diag
   \item \file{kpoints\_phonon.dat}, \file{bands\_phonopy\_ref.dat} (phonopy \code{-{}-band}): a WanTiBEXOS k path and phonopy's
         reference $\omega^2$ on it.
 \end{itemize}
-
-\vfill
-\begin{center}\footnotesize
-\file{dftb2wtb.py} was originally written by Dr.\ Carlos Maciel O.\ Bastos (University of Bras\'ilia, UnB).
-\end{center}
 
 \end{document}

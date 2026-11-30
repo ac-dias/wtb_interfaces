@@ -53,6 +53,8 @@ In `control.in` (SOC must be switched on, since the matrix is computed in the SO
 ```
 include_spin_orbit    non_self_consistent
 output realspace_hs_soc
+output basis               # only for aims2wtb.py --rmatrix/--formfactor: the radial functions
+output h_s_matrices        # only for aims2wtb.py --rmatrix/--formfactor: basis-indices.out
 ```
 
 Restrictions: periodic systems only (packed `PM_index` format) and without `use_local_index` (the same
@@ -63,6 +65,7 @@ Then:
 ```bash
 python3 aims2wtb.py --realspace realspace-hs-soc.out --directory .     # aims-SOC.dat + basis_set-SOC
 python3 aims2wtb.py --realspace --no-soc --directory .                 # aims-NP.dat (or SP) without SOC
+python3 aims2wtb.py --realspace --rmatrix --formfactor --mesh 12 12 1  # + aims-SOC_r.dat, aims-SOC_ff.bin
 ```
 
 ## Format of `realspace-hs-soc.out` (atomic units: Hartree, bohr)
