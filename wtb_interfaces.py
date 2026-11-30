@@ -84,7 +84,7 @@ def yes_no(title, default_yes=False):
     return menu_choice(title, opts, 2 if default_yes else 1)
 
 def formfactor_options(extra):
-    """The --formfactor options shared by siesta2wtb, wannier2wtb, paoflow2wtb, yaehmop2wtb, openmx2wtb, cp2k2wtb, abacus2wtb, pyscf2wtb, gaussian2wtb and aims2wtb.
+    """The --formfactor options shared by siesta2wtb, wannier2wtb, paoflow2wtb, yaehmop2wtb, openmx2wtb, cp2k2wtb, abacus2wtb, pyscf2wtb, gaussian2wtb, aims2wtb, crystal2wtb and crystal2wtb-soc.
     extra: [(prompt, flag, default)] specific to each script (blank answer = not passed)."""
     if not yes_no("Also write the BSE form factors (--formfactor)?"):
         return ""
@@ -191,6 +191,17 @@ def run_crystal():
     out_file = get_input("Output file (--output)", "crystal_tb.ham")
     
     cmd = f"{PYTHON} {script_path} --file {file_path} --type {calc_type} --scissor {scissor} --output {out_file}"
+    rmatrix = yes_no("Also write the position matrix (--rmatrix; needs the .d12 and PySCF)?")
+    if rmatrix:
+        cmd += " --rmatrix"
+    ff = formfactor_options([])
+    cmd += ff
+    if rmatrix or ff:
+        d12 = get_input("CRYSTAL input of the run, with the basis set (--d12)", "crystal.d12")
+        cmd += f" --d12 {q(d12)}"
+        geo = get_input("Output of the SCF run, for the geometry with 12 digits (--geometry) [blank: the properties output]", "")
+        if geo:
+            cmd += f" --geometry {q(geo)}"
     execute_cmd(cmd)
 
 def run_siesta():
@@ -491,6 +502,12 @@ def run_crystal_soc():
     mesh = get_input("k mesh of the SOC Fourier transform (--mesh) [blank: 12 12 1 for slabs, 8 8 8 otherwise]", "")
     if mesh:
         cmd += f" --mesh {mesh}"
+    geo = get_input("Output of the SCF run, for the geometry with 12 digits (--geometry) [blank: the properties output]", "")
+    if geo:
+        cmd += f" --geometry {q(geo)}"
+    if yes_no("Also write the position matrix (--rmatrix)?"):
+        cmd += " --rmatrix"
+    cmd += formfactor_options([]).replace(" --mesh ", " --ff-mesh ")
     execute_cmd(cmd)
 
 def execute_cmd(cmd):

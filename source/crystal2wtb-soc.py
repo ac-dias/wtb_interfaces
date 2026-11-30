@@ -20,8 +20,10 @@ The spin-orbit term is computed here, post-SCF (as a second-variational treatmen
 with PySCF (libcint 'ECPso', the integrals PySCF's GHF uses: H_SO = sum_c (sigma_c/2) (-i ECPso_c)),
 on a k mesh (pyscf.pbc.gto.ecp.ecp_int, lattice sums of the ECP centres) and Fourier transformed to
 R (shortest image per atom pair). The basis of PySCF is built from the .d12 and matched to CRYSTAL's
-(order of the components of each shell, crystal2wtb.SHELL_LM, and normalization) on the overlap: the
-script prints max |S_PySCF(R) - S_CRYSTAL(R)|.
+(order of the components of each shell, crystal2wtb.SHELL_LM, normalization and sign; crystal2wtb.match_basis)
+on the overlap: the script prints max |S_PySCF(R) - S_CRYSTAL(R)|. --rmatrix and --formfactor use the same
+basis (analytic integrals, as crystal2wtb.py); --geometry takes the lattice and atoms with 12 digits from the
+output of the SCF run.
 
 Writes <name>-SOC.dat (2n x 2n: spin up block, then down; H(R) - E_F S(R), eV and Angstrom, DFT= S)
 and basis_set-SOC. E_F: midgap/Fermi level of a k mesh with the electrons of the .out, or --efermi.
@@ -29,7 +31,7 @@ and basis_set-SOC. E_F: midgap/Fermi level of a k mesh with the electrons of the
 Not the self-consistent two-component SCF of CRYSTAL (TWOCOMPON without 2NDVARIAT): the density does
 not feel the SOC. Compare with CRYSTAL's TWOCOMPON + SOC + 2NDVARIAT bands.
 
-Needs numpy and pyscf (module pyscf-2.15.1: pyscf-python).
+Needs numpy and pyscf.
 """
 import argparse
 import importlib.util
@@ -226,36 +228,6 @@ def shifted(cell, R):
     return c
 
 
-def match_basis(cell, crow, S_cr):
-    """the permutation perm (PySCF AO of each CRYSTAL AO) and the scale of each CRYSTAL AO, from the
-    (atom, l, m) labels and the on-site overlap; checks the overlap of all cells"""
-    from pyscf import gto as mgto
-    po = pyscf_order(cell)
-    # PySCF AOs keyed by (atom, l, occurrence of that l on the atom, m)
-    occ, seen, pkeys = {}, {}, []
-    for a, ib, l, m in po:
-        if (a, ib) not in seen:
-            occ[(a, l)] = occ.get((a, l), -1) + 1
-            seen[(a, ib)] = occ[(a, l)]
-        pkeys.append((a, l, seen[(a, ib)], m))
-    # count shell occurrences in CRYSTAL order: a new shell starts at the first component of a SHELL_LM list
-    firsts = {0: 0, 1: 1, 2: 0, 3: 0}
-    occ, ck = {}, []
-    for a, l, m in crow:
-        if m == firsts[l]:
-            occ[(a, l)] = occ.get((a, l), -1) + 1
-        ck.append((a, l, occ[(a, l)], m))
-    index = {k: i for i, k in enumerate(pkeys)}
-    perm = np.array([index[k] for k in ck])
-    S0 = mgto.intor_cross("int1e_ovlp", cell, shifted(cell, (0, 0, 0)))[np.ix_(perm, perm)]
-    scale = np.sqrt(np.abs(np.diag(S_cr[(0, 0, 0)]) / np.diag(S0)))
-    dS = 0.0
-    for R, S in S_cr.items():
-        Sp = mgto.intor_cross("int1e_ovlp", cell, shifted(cell, R))[np.ix_(perm, perm)] * np.outer(scale, scale)
-        dS = max(dS, float(np.abs(Sp - S).max()))
-    return perm, scale, dS
-
-
 def soc_real_space(cell, mesh, atom_of):
     """{R: (2, n, 2, n)} the spin-orbit Hamiltonian of the ECPs in real space, PySCF's AOs, spin blocks
     (up, down): pyscf.pbc.gto.ecp.ecp_int(..., 'ECPso') gives H_SO(k) = sum_c (sigma_c/2) (-i ECPso_c(k))
@@ -338,7 +310,21 @@ def main():
     ap.add_argument("--efermi", type=float, default=None, help="energy zero in eV [midgap of a k mesh]")
     ap.add_argument("--mesh", type=int, nargs=3, default=None,
                     help="k mesh of the ECPso Fourier transform [12 12 1 for slabs, 8 8 8 otherwise]")
+    ap.add_argument("--geometry", default=None,
+                    help="output of the SCF run, for the lattice and the atoms with 12 digits [the properties output: "
+                         "lattice 5 decimals, atoms 3 decimals in bohr]")
+    ap.add_argument("--rmatrix", action="store_true", help="also write <name>-SOC_r.dat, <m,0|r|n,R> of the basis (analytic)")
+    ap.add_argument("--formfactor", action="store_true",
+                    help="also write <name>-SOC_ff.bin, the form factors <m,0|exp(iQ.r)|n,R> of the basis for the BSE "
+                         "(analytic; needs --ff-mesh)")
+    ap.add_argument("--ff-mesh", type=int, nargs=3, default=None, metavar=("NGX", "NGY", "NGZ"),
+                    help="--formfactor: the k-point mesh of the BSE (required; --mesh is the ECPso mesh)")
+    ap.add_argument("--ff-ecut", type=float, default=100.0,
+                    help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV (periodic directions only) [100]")
+    ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
     a = ap.parse_args()
+    if a.formfactor and a.ff_mesh is None:
+        ap.error("--formfactor needs --ff-mesh NGX NGY NGZ")
 
     data = c2w.parse_crystal_output(a.out)
     crow, atoms = crystal_order(a.out)
@@ -353,9 +339,15 @@ def main():
     dab = max(float(np.abs(Hb_cr[R] - H_cr[R]).max()) for R in H_cr if R in Hb_cr) * HARTREE
     if data["fock_beta_cells"]:
         print(f"unrestricted 1c run: max |H_alpha - H_beta| = {dab:.1e} eV (up-up and down-down blocks)")
+    if a.geometry:
+        lat, pos = c2w.read_scf_geometry(a.geometry)
+        if len(pos) != len(atoms) or np.abs(pos - np.array([p for _, p in atoms])).max() > 2e-3:
+            raise SystemExit(f"{a.geometry}: the atoms differ from the ones of {a.out} (same run?)")
+        atoms = [(sp, p) for (sp, _), p in zip(atoms, pos)]
     basis_d12 = read_d12_basis(a.d12)
     cell = build_cell(atoms, lat, basis_d12)
-    perm, scale, dS = match_basis(cell, crow, S_cr)
+    # factor (scale and sign) of each CRYSTAL AO, phi_CRYSTAL = scale phi_PySCF[perm] (c2w.match_basis)
+    perm, scale, dS = c2w.match_basis(cell, crow, S_cr)
     print(f"basis: {n} AOs; max |S_PySCF(R) - S_CRYSTAL(R)| = {dS:.1e} (order, normalization of the basis)")
     mesh = a.mesh or ([12, 12, 1] if slab else [8, 8, 8])
     atom_of_p = np.array([x[0] for x in pyscf_order(cell)])
@@ -397,6 +389,19 @@ def main():
                 f.write(f"{b}   {sp}   {p[0]:.8f}   {p[1]:.8f}   {p[2]:.8f}   {l}   {mm}   {spin}   "
                         f"{c2w.ORBITAL_NAME.get((l, mm), f'l{l}m{mm}')}\n")
     print(f"written: {tb} (PARAMS_FILE, DFT= S), {out / 'basis_set-SOC'}")
+    if a.rmatrix:
+        X, Sa = c2w.position_matrix(cell, list(cells), perm, scale)
+        dd, dt = c2w.r_checks(X, Sa, np.array([atoms[ia][1] for ia, _, _ in crow]), lat)
+        print(f"r checks: max |<i|r|i> - tau_i| = {dd:.1e} A; max |X_ij(R) - X_ji(-R) - R S_ij(R)| = {dt:.1e} A")
+        rfile = out / f"{a.name}-SOC_r.dat"
+        c2w.write_rmatrix(rfile, X, 2, Path(a.d12).name)
+        print(f"written: {rfile} (BSE_CENTER_FILE)")
+    if a.formfactor:
+        ffile = out / f"{a.name}-SOC_ff.bin"
+        periodic = [bool(np.linalg.norm(v) < 499.0) for v in lat]
+        dF, _, _ = c2w.formfactor_file_crystal(str(ffile), cell, perm, scale, S_cr, "SOC", tuple(a.ff_mesh), a.ff_ecut,
+                                               a.yes, periodic)
+        print(f"written: {ffile} (BSE_FF_FILE; analytic); max |F(R;0) - S(R)| = {dF:.1e} (printed S)")
 
 
 if __name__ == "__main__":

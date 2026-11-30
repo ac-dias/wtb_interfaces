@@ -129,7 +129,7 @@ and the form factors are obtained (Secs.~\ref{sec:rmatrix} and \ref{sec:ff}), ho
 script & code & model & NP & SP & \soc & $\br$ matrix & form factors & route to $H(\bR)$\\
 \midrule
 \file{aims2wtb.py}      & FHI-aims             & S   & \checkmark & \checkmark & \checkmark$^a$ & \checkmark$^a$ & \checkmark$^a$ & $H(\bk)$ FT / real space$^a$\\
-\file{crystal2wtb.py}   & CRYSTAL              & S   & \checkmark & \checkmark & \checkmark$^b$ & --- & --- & real space\\
+\file{crystal2wtb.py}   & CRYSTAL              & S   & \checkmark & \checkmark & \checkmark$^b$ & \checkmark & \checkmark & real space\\
 \file{dftb2wtb.py}      & DFTB+                & S   & \checkmark & \checkmark & \checkmark$^c$ & \checkmark$^d$ & \checkmark$^d$ & real space\\
 \file{siesta2wtb.py}    & SIESTA (sisl)        & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
 \file{openmx2wtb.py}    & OpenMX               & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
@@ -454,8 +454,11 @@ properties program (\code{PRINTOUT} with \code{FGRED} and \code{OVERLAP}; \code{
         warning.
   \item 5 significant digits are printed: bands accurate to $\sim10^{-3}$ eV.
   \item SP: $\alpha$ and $\beta$ Fock matrices in blocks (\code{-{}-type AUTO} detects them).
-  \item Shell orders S, SP, P and D verified on the overlap of h-BN; F is the documented order of CRYSTAL (not
-        verified against data); G shells are not handled (the basis file is skipped with a warning).
+  \item Shell orders S, SP, P and D verified on the overlap of h-BN; F (the documented order of CRYSTAL) verified,
+        with the signs, by the overlap of the basis of the \file{.d12} on MoS$_2$; G shells are not handled (the basis
+        file is skipped with a warning).
+  \item CRYSTAL lists the shells only for the first atom of each basis set; the other atoms of that species inherit
+        them.
   \item Use the serial \code{properties}: the parallel \code{Pproperties} interleaves the printout of the matrices.
 \end{itemize}
 
@@ -467,8 +470,23 @@ with PySCF (Sec.~\ref{sec:soc-crystal}). It runs with a Python that has PySCF an
 without symmetry (\code{SYMMREMO}) if it is to be compared with CRYSTAL's own second-variational \soc{}
 (\code{TWOCOMPON SOC 2NDVARIAT}).
 
+\textbf{Position matrix and form factors} (\code{-{}-d12 RUN.d12 -{}-rmatrix}, \code{-{}-formfactor -{}-mesh \dots}, in
+both scripts; \file{crystal2wtb-soc.py} takes the BSE mesh as \code{-{}-ff-mesh}, since its \code{-{}-mesh} is the mesh of
+the \soc{} transform). The output prints the exponents and coefficients with 4 digits only, so the basis set is read
+from the CRYSTAL input (user-defined shells, \code{ITYB = 0}; library basis sets are not supported), built as a PySCF
+basis without the ECPs, and matched to CRYSTAL's AOs: the order inside each shell is that of the basis file, the scale of
+each AO comes from the diagonal of $S(\mathbf 0)$ and its sign from the off-diagonal elements (the signs of the leading
+eigenvector of $\sum_{\bR}S^{\rm CRYSTAL}\circ S^{\rm PySCF}$), and $S$ of every printed cell is checked. The integrals are
+analytic: $\mathbf X$ with \code{int1e\_r}, $F$ with \code{ft\_aopair} (as \file{pyscf2wtb.py}); PySCF is imported only
+for these options. The properties output prints the lattice with 5 decimals and the atoms with 3 decimals in bohr;
+\code{-{}-geometry} takes both with 12 digits from the output of the SCF run (on MoS$_2$ the overlap check goes from
+$3.6\times10^{-5}$ to $1.0\times10^{-5}$). For \code{SLAB} and \code{POLYMER} runs CRYSTAL sets the non-periodic lattice
+parameters to 500 \ang: only the periodic directions enter the lattice vectors and the $\bG$ of the form factors.
+
 \textbf{Validation.} MoS$_2$: scalar bands within $5\times10^{-4}$ eV; \soc{} bands against CRYSTAL's
-\code{2NDVARIAT} within $1.8\times10^{-3}$ eV (the 5 printed digits), splitting at K 0.1019 vs 0.1020 eV.
+\code{2NDVARIAT} within $1.8\times10^{-3}$ eV (the 5 printed digits), splitting at K 0.1019 vs 0.1020 eV. Basis of the
+\file{.d12} (cc-pVDZ-PP with an f shell on Mo): overlap and $F(\bR;0)$ equal to CRYSTAL's printed $S$ within
+$1.0\times10^{-5}$ (its 5 decimals); $\langle i|\br|i\rangle=\boldsymbol\tau_i$ within $5\times10^{-11}$ \ang.
 
 \options{crystal2wtb}
 \options{crystal2wtb-soc}
@@ -1055,14 +1073,14 @@ from the code's $S$.
     the residual of the translation check is $2$--$7\times10^{-5}$ \ang{} (grid precision, \code{scf.energycutoff}).
     ABACUS writes \file{data-rR-sparse.csr} (\code{out\_mat\_r 1}), converted to \ang{} with the sign of the odd-$m$
     orbitals.
-  \item[Analytic] (PySCF): the integrals \code{int1e\_r} of the Gaussian basis between the cell and the cell shifted by
-    $\bR$.
+  \item[Analytic] (PySCF, CRYSTAL): the integrals \code{int1e\_r} of the Gaussian basis between the cell and the cell
+    shifted by $\bR$ (CRYSTAL: the basis of the \file{.d12} built with PySCF).
   \item[Wannier90]: \file{seedname\_r.dat} written by Wannier90 itself (\code{write\_rmn}).
   \item[Orbital centres] (PAOFLOW): the centres of the orbitals on the diagonal of $\bR=0$ (the L\"owdin orbitals are
     orthonormal; no inter-orbital dipoles).
   \item[Mulliken approximation] (DFTB+ \code{-{}-rmatrix mulliken}): $\mathbf X_{ij}(\bR)\approx\frac12(\boldsymbol\tau_i
     +\boldsymbol\tau_j+\bR)\,S_{ij}(\bR)$, with no extra file but without the on-site dipoles.
-  \item[Not available]: CRYSTAL, phonopy.
+  \item[Not available]: phonopy.
 \end{description}
 
 % ==================================================================
@@ -1114,9 +1132,9 @@ ask), unless \code{-{}-yes} is given. The values are stored in single precision.
     Sec.~\ref{sec:rmatrix} with the phase in the integrand. It is needed for all-electron bases (Gaussian's, and the
     numeric orbitals of FHI-aims), whose core functions (exponents of thousands of bohr$^{-2}$, width $\sim0.01$ \ang) no practical grid resolves (error 0.39 on
     a grid, $3\times10^{-8}$ with the quadrature).
-  \item[Analytic Fourier transform] (PySCF, default): the product of two Gaussians is a Gaussian, whose Fourier
+  \item[Analytic Fourier transform] (PySCF, default; CRYSTAL): the product of two Gaussians is a Gaussian, whose Fourier
     transform is analytic (\code{pyscf.gto.ft\_ao}): exact and fast.
-  \item[Not available]: CRYSTAL (pending), phonopy.
+  \item[Not available]: phonopy.
 \end{description}
 
 % ==================================================================

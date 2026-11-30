@@ -3,5 +3,12 @@
 \texttt{-{}-file,\allowbreak{} -f} & \texttt{FILE} & CRYSTAL properties output with the cell matrices (input; required) \\
 \texttt{-{}-type,\allowbreak{} -t} & \texttt{NP\textbar{}SP\textbar{}AUTO} & Calculation type: NP (closed shell), SP (spin polarized: alpha and beta Fock matrices) or AUTO (detected from the output) [AUTO] \\
 \texttt{-{}-scissor,\allowbreak{} -s} & \texttt{SCISSOR} & Scissor operator in eV written in the header of the .ham file [0.0] \\
+\texttt{-{}-d12} & \texttt{D12} & -{}-rmatrix/-{}-formfactor (required): the CRYSTAL input of the run, for the basis set in full precision (user-defined shells) \\
+\texttt{-{}-geometry} & \texttt{GEOMETRY} & -{}-rmatrix/-{}-formfactor: output of the SCF run, for the lattice and the atoms with 12 digits [the properties output: lattice 5 decimals, atoms 3 decimals in bohr] \\
+\texttt{-{}-rmatrix} & --- & also write \textless{}output\textgreater{}\_r.dat, \textless{}m,0\textbar{}r\textbar{}n,R\textgreater{} of the basis (analytic, PySCF; needs -{}-d12) \\
+\texttt{-{}-formfactor} & --- & also write \textless{}output\textgreater{}\_ff.bin, the form factors \textless{}m,0\textbar{}exp(iQ.r)\textbar{}n,R\textgreater{} of the basis for the BSE (analytic, PySCF; needs -{}-d12 and -{}-mesh) \\
+\texttt{-{}-mesh} & \texttt{NGX NGY NGZ} & -{}-formfactor: the k-point mesh of the BSE (required) \\
+\texttt{-{}-ff-ecut} & \texttt{FF\_ECUT} & -{}-formfactor: exchange term up to hbar\textasciicircum{}2 G\textasciicircum{}2/2m \textless{}= this, eV (periodic directions only) [100] \\
+\texttt{-{}-yes} & --- & -{}-formfactor: write the file even when it exceeds 1 GB \\
 \texttt{-{}-output,\allowbreak{} -o} & \texttt{OUTPUT} & Output tight-binding file; basis\_set-NP/SP is written in the same folder [crystal\_tb.ham] \\
 \end{optiontable}

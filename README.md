@@ -49,7 +49,7 @@ lengths in Å; the energy zero written in the files is the Fermi level (midgap f
 | interface | code | model | NP | SP | SOC | position matrix | form factors |
 |-----------|------|:-----:|:--:|:--:|:---:|:---------------:|:------------:|
 | [`aims2wtb.py`](source/aims2wtb.py) | FHI-aims | S | ✓ | ✓ | ✓ ¹ | ✓ ¹ | ✓ ¹ |
-| [`crystal2wtb.py`](source/crystal2wtb.py) | CRYSTAL | S | ✓ | ✓ | ✓ ² | — | — |
+| [`crystal2wtb.py`](source/crystal2wtb.py) | CRYSTAL | S | ✓ | ✓ | ✓ ² | ✓ | ✓ |
 | [`dftb2wtb.py`](source/dftb2wtb.py) | DFTB+ | S | ✓ | ✓ | ✓ ³ | ✓ ⁴ | ✓ ⁴ |
 | [`siesta2wtb.py`](source/siesta2wtb.py) | SIESTA (via sisl) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`openmx2wtb.py`](source/openmx2wtb.py) | OpenMX | S | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -100,11 +100,18 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
 - **SOC (`crystal2wtb-soc.py`):** CRYSTAL never prints the spin-orbit term. The script adds, post-SCF, the
   spin-orbit part of the effective core potentials (given with `INPSOC`), computed with PySCF from the same ECP
   parameters, to the scalar matrices.
+- **Position matrix and form factors** (`--d12 RUN.d12 --rmatrix`, `--formfactor --mesh ...`; also in
+  `crystal2wtb-soc.py`): the output prints the basis with 4 digits, so the basis set is read from the CRYSTAL input
+  (user-defined shells), built with PySCF and matched to CRYSTAL's AOs on the printed overlap (order, normalization
+  and sign of every AO); the integrals are analytic (PySCF). `--geometry SCF.out` takes the lattice and the atoms with
+  12 digits from the output of the SCF run (the properties output prints the atoms with 3 decimals in bohr). For
+  slabs and polymers only the periodic directions enter the form factors (CRYSTAL sets the others to 500 Å).
 - **Limitations:** CRYSTAL prints 5 significant digits (bands accurate to ~1e-3 eV); the SOC route is a proof of
   concept (post-SCF, like CRYSTAL's `2NDVARIAT`, not the self-consistent two-component SCF) and needs PySCF;
-  F shells are not checked against data and G shells are not handled; no position matrix or form factors.
+  G shells are not handled; the position matrix and form factors need PySCF and the basis written in the `.d12`.
 - **Validated:** MoS₂, SOC bands against CRYSTAL's `2NDVARIAT` within 1.8e-3 eV (spin splitting at K 0.1019 vs
-  0.1020 eV); scalar bands within 5e-4 eV.
+  0.1020 eV); scalar bands within 5e-4 eV; basis of the `.d12` (f shells included) against the printed overlap
+  within 1.0e-5 (its 5 decimals), and F(R; 0) likewise.
 
 ### DFTB+ — `dftb2wtb.py`
 

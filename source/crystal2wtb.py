@@ -18,6 +18,7 @@ __version__ = "1.0.0"
 
 # Conversion factor: 1 Hartree = 27.211386 eV
 HARTREE_TO_EV = 27.211386
+BOHR = 0.529177210903
 
 def print_header():
     print(fr"""
@@ -267,14 +268,14 @@ def parse_basis_table(filepath):
 
 
 def write_basis_set(filepath, out_dim, out_dir):
-    """basis_set-<NP|SP> next to the .ham; None (and why) when the table does not give the orbitals"""
-    rows = parse_basis_table(filepath)
-    orbs = []
-    for sp, pos, first, last, kind in rows:
-        lm = SHELL_LM.get(kind)
-        if lm is None or len(lm) != last - first + 1 or first != len(orbs) + 1:
-            return None, "shell {} {}-{} of {} not understood".format(kind, first, last, sp)
-        orbs += [(sp, pos, l, m) for l, m in lm]
+    """basis_set-<NP|SP> next to the .ham; None (and why) when the table does not give the orbitals.
+    CRYSTAL lists the shells only for the first atom of each basis set: the others inherit them
+    (crystal_order)"""
+    try:
+        crow, atoms = crystal_order(filepath)
+    except SystemExit as e:
+        return None, str(e)
+    orbs = [(atoms[ia][0], atoms[ia][1], l, m) for ia, l, m in crow]
     if not orbs:
         return None, "no LOCAL ATOMIC FUNCTIONS BASIS SET table in the output"
     if out_dim == len(orbs):
@@ -399,6 +400,479 @@ def write_ham_file(data, output_path, calc_type, scissor_op):
     print(f"   [INFO] Overlap matrix kept raw (dimensionless).")
     return out_dim, num_cells
 
+# ------------------------------------------------------------------ basis functions (--rmatrix, --formfactor)
+# The position matrix and the form factors need the basis functions. The table of the output prints the
+# exponents and coefficients with 4 digits only, so the basis is read from the CRYSTAL input (.d12, full
+# precision; user-defined shells, ITYB = 0, as crystal2wtb-soc.py reads it), built as a PySCF basis and
+# matched to CRYSTAL's AOs: the order inside each shell is SHELL_LM, the normalization and the sign of each
+# AO come from the overlap of the output (scale from the diagonal of S(0), signs from the off-diagonal
+# elements), and S of every cell is checked. The integrals are analytic (PySCF/libcint): X(R) = <i,0|r|j,R>
+# with int1e_r, F(R;Q) = <m,0|exp(iQ.r)|n,R> with ft_aopair (copied from pyscf2wtb.py). PySCF is imported
+# only for these options. Geometry: the properties output prints the lattice with 5 decimals (A) and the
+# atoms with 3 (bohr); --geometry takes them, with 12 digits, from the output of the SCF run.
+SYMBOLS = ("X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se "
+           "Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho "
+           "Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn").split()
+LAT_L = {0: [0], 1: [0, 1], 2: [1], 3: [2], 4: [3]}       # CRYSTAL shell type -> l of its parts (SP: s, p)
+ECP_KEYS = ("HAYWLC", "HAYWSC", "BARTHE", "DURAND", "COLUSC", "COLULC", "STUTSC", "STUTLC", "COLUSH", "STUTSH")
+
+
+def read_d12_shells(path):
+    """{conventional atomic number (Z or 200+Z): [(lat, exponents (bohr^-2), s coefficients, p coefficients
+    or None)]} of the basis-set block of a CRYSTAL input (user-defined shells, ITYB = 0); the ECPs (INPUT,
+    INPSOC or a library keyword) are skipped: they do not change the basis functions"""
+    lines = [l.split("!")[0].strip() for l in open(path).read().splitlines()]
+    i = 0
+    while lines[i].upper() != "END":                  # the geometry block ends at the first END
+        i += 1
+    i += 1
+    out = {}
+    while i < len(lines):
+        p = lines[i].split()
+        if not p:
+            i += 1
+            continue
+        if p[:2] == ["99", "0"]:
+            break
+        z, nsh = int(p[0]), int(p[1])
+        i += 1
+        up = lines[i].upper()
+        if up.startswith(("INPUT", "INPSOC")):
+            soc = up.startswith("INPSOC")
+            i += 2 if soc else 1
+            counts = [int(x) for x in lines[i].split()[1:]]
+            i += 1 + sum(counts)
+        elif up[:6] in ECP_KEYS:
+            i += 1
+        shells = []
+        for _ in range(nsh):
+            w = lines[i].split()
+            ityb, lat, ng, scal = int(w[0]), int(w[1]), int(w[2]), float(w[4])
+            if ityb != 0:
+                raise SystemExit(f"{path}: only user-defined shells (ITYB = 0) are supported by --rmatrix/--formfactor "
+                                 "(write the basis explicitly in the .d12)")
+            if lat > 4:
+                raise SystemExit(f"{path}: G shells are not supported")
+            prims = [[float(x.replace("D", "E")) for x in lines[i + 1 + k].split()] for k in range(ng)]
+            e = np.array([q[0] for q in prims]) * scal ** 2
+            cs = np.array([q[1] for q in prims])
+            cp = np.array([q[2] for q in prims]) if lat == 1 else None
+            shells.append((lat, e, cs, cp))
+            i += 1 + ng
+        out[z] = shells
+    if not out:
+        raise SystemExit(f"{path}: no basis set block after the geometry")
+    return out
+
+
+def pyscf_basis(shells):
+    """the shells as a PySCF basis (SP: an s and a p shell)"""
+    bas = []
+    for lat, e, cs, cp in shells:
+        if lat == 1:
+            bas.append([0] + [[a, c] for a, c in zip(e, cs)])
+            bas.append([1] + [[a, c] for a, c in zip(e, cp)])
+        else:
+            bas.append([LAT_L[lat][0]] + [[a, c] for a, c in zip(e, cs)])
+    return bas
+
+
+def crystal_order(path):
+    """[(atom index, l, m)] of CRYSTAL's AOs and [(species, position A)] from the table LOCAL ATOMIC FUNCTIONS
+    BASIS SET (an atom printed without shells has those of the previous atom of its species)"""
+    re_atom = re.compile(r"^\s+\d+\s+([A-Za-z]{1,2})\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*$")
+    re_shell = re.compile(r"^\s+(\d+)(?:-\s*(\d+))?\s+(S|SP|P|D|F|G)\s*$")
+    atoms, shells, inside = [], [], False
+    with open(path, errors="replace") as f:
+        for line in f:
+            if not inside:
+                inside = "LOCAL ATOMIC FUNCTIONS BASIS SET" in line
+                continue
+            m = re_atom.match(line)
+            if m:
+                atoms.append((m.group(1).capitalize(), np.array([float(x) for x in m.group(2, 3, 4)]) * BOHR_TO_ANG))
+                shells.append([])
+                continue
+            m = re_shell.match(line)
+            if m and atoms:
+                shells[-1].append(m.group(3))
+                continue
+            if atoms and line.strip() and not re.match(r"^\s+[-\d.E+]+(\s*[-\d.E+]+)*\s*$", line) \
+                    and "*" not in line:
+                break
+    out, first = [], {}
+    for ia, (sp, _) in enumerate(atoms):
+        if shells[ia]:
+            first.setdefault(sp, shells[ia])
+        for kind in shells[ia] or first[sp]:
+            if kind not in SHELL_LM:
+                raise SystemExit(f"{kind} shells are not supported")
+            out += [(ia, l, m) for l, m in SHELL_LM[kind]]
+    return out, atoms
+
+
+def read_scf_geometry(path):
+    """lattice (3, 3) and Cartesian positions (A) with 12 digits from the output of the SCF run
+    (DIRECT LATTICE VECTORS CARTESIAN COMPONENTS, CARTESIAN COORDINATES - PRIMITIVE CELL; the last ones)"""
+    lines = open(path, errors="replace").read().splitlines()
+    lat, pos = None, None
+    for i, l in enumerate(lines):
+        if "DIRECT LATTICE VECTORS CARTESIAN COMPONENTS (ANGSTROM)" in l:
+            lat = np.array([[float(x) for x in lines[i + 2 + k].split()] for k in range(3)])
+        if "CARTESIAN COORDINATES - PRIMITIVE CELL" in l:
+            pos, k = [], i + 4
+            while k < len(lines) and len(lines[k].split()) == 6 and lines[k].split()[0].isdigit():
+                pos.append([float(x) for x in lines[k].split()[3:6]])
+                k += 1
+            pos = np.array(pos)
+    if lat is None or pos is None:
+        raise SystemExit(f"{path}: no 'DIRECT LATTICE VECTORS CARTESIAN COMPONENTS' / 'CARTESIAN COORDINATES - "
+                         "PRIMITIVE CELL' (give the output of the SCF run)")
+    return lat, pos
+
+
+def build_basis_cell(atoms, lat, shells_by_z):
+    """a PySCF Cell with the atoms (A) and the basis of the .d12 (no ECP: only the basis functions matter)"""
+    from pyscf.pbc import gto
+    basis, ne = {}, 0
+    for z, sh in shells_by_z.items():
+        basis.setdefault(SYMBOLS[z % 200], pyscf_basis(sh))
+    missing = sorted({sp for sp, _ in atoms if sp not in basis})
+    if missing:
+        raise SystemExit(f"no basis for {', '.join(missing)} in the .d12")
+    cell = gto.Cell()
+    cell.atom = [(sp, p) for sp, p in atoms]
+    cell.a = lat
+    cell.unit = "Angstrom"
+    cell.basis = basis
+    cell.spin = sum(SYMBOLS.index(sp) for sp, _ in atoms) % 2
+    cell.dimension = 3
+    cell.verbose = 0
+    cell.precision = 1e-10
+    cell.build()
+    return cell
+
+
+def pyscf_order(cell):
+    """[(atom, shell index, l, m)] of PySCF's AOs (spherical: p x y z, l >= 2 m = -l..l)"""
+    out = []
+    for ib in range(cell.nbas):
+        a, l = cell.bas_atom(ib), cell.bas_angular(ib)
+        for _ in range(cell.bas_nctr(ib)):
+            ms = (1, -1, 0) if l == 1 else tuple(range(-l, l + 1))
+            out += [(a, ib, l, m) for m in ms]
+    return out
+
+
+def shifted(cell, R):
+    """the cell's atoms translated by the lattice vector R (integers), as a molecule-like copy"""
+    c = cell.copy()
+    A = cell.lattice_vectors()
+    c.atom = [(cell.atom_symbol(i), cell.atom_coord(i) + np.asarray(R) @ A) for i in range(cell.natm)]
+    c.unit = "Bohr"
+    c.build(False, False)
+    return c
+
+
+def match_basis(cell, crow, S_cr):
+    """perm (PySCF AO of each CRYSTAL AO) and d (factor of each CRYSTAL AO: scale and sign) with
+    phi_CRYSTAL = d phi_PySCF[perm]; the largest |d S_PySCF d - S_CRYSTAL| over the printed cells"""
+    from pyscf import gto as mgto
+    occ, seen, pkeys = {}, {}, []
+    for a, ib, l, m in pyscf_order(cell):
+        if (a, ib) not in seen:
+            occ[(a, l)] = occ.get((a, l), -1) + 1
+            seen[(a, ib)] = occ[(a, l)]
+        pkeys.append((a, l, seen[(a, ib)], m))
+    firsts = {l: lm[0][1] for l, lm in ((0, SHELL_LM["S"]), (1, SHELL_LM["P"]), (2, SHELL_LM["D"]), (3, SHELL_LM["F"]))}
+    occ, ck = {}, []
+    for a, l, m in crow:
+        if m == firsts[l]:
+            occ[(a, l)] = occ.get((a, l), -1) + 1
+        ck.append((a, l, occ[(a, l)], m))
+    index = {k: i for i, k in enumerate(pkeys)}
+    perm = np.array([index[k] for k in ck])
+    Sp = {R: mgto.intor_cross("int1e_ovlp", cell, shifted(cell, R))[np.ix_(perm, perm)] for R in S_cr}
+    scale = np.sqrt(np.abs(np.diag(S_cr[(0, 0, 0)]) / np.diag(Sp[(0, 0, 0)])))
+    # signs: s_i s_j = sign(S_CRYSTAL_ij S_PySCF_ij) on the large elements; the signs of the leading
+    # eigenvector of sum_R sign-weighted products (exact when every AO overlaps another AO noticeably)
+    M = sum(S_cr[R] * Sp[R] for R in S_cr)
+    M = M - np.diag(np.diag(M))
+    w, v = np.linalg.eigh(M + M.T)
+    sign = np.where(v[:, -1] >= 0, 1.0, -1.0)
+    d = scale * sign
+    dS = max(float(np.abs(Sp[R] * np.outer(d, d) - S_cr[R]).max()) for R in S_cr)
+    return perm, d, dS
+
+
+def position_matrix(cell, Rs, perm, d):
+    """{R: X (n, n, 3)} in A on CRYSTAL's AOs, X_ij(R) = <i,0| r |j,R>, r from the origin (int1e_r), and
+    the analytic overlap {R: S} of the same functions"""
+    from pyscf import gto as mgto
+    out, Sa = {}, {}
+    dd = np.outer(d, d)
+    with cell.with_common_orig((0.0, 0.0, 0.0)):
+        for R in Rs:
+            c2 = shifted(cell, R)
+            X = np.moveaxis(mgto.intor_cross("int1e_r", cell, c2), 0, -1)
+            out[R] = X[np.ix_(perm, perm)] * dd[:, :, None] * BOHR_TO_ANG
+            Sa[R] = mgto.intor_cross("int1e_ovlp", cell, c2)[np.ix_(perm, perm)] * dd
+    return out, Sa
+
+
+def r_checks(X, Sa, tau, lat):
+    """max |<i|r|i> - tau_i| and max |X_ij(R) - X_ji(-R) - R S_ij(R)| (analytic S): A"""
+    dd = np.abs(np.einsum("iic->ic", X[(0, 0, 0)]) - tau).max()
+    dt = max(np.abs(X[R] - np.transpose(X[tuple(-x for x in R)], (1, 0, 2))
+                    - Sa[R][:, :, None] * (np.array(R) @ lat)).max() for R in X if tuple(-x for x in R) in X)
+    return dd, dt
+
+
+def write_rmatrix(path, X, nspin, source):
+    """seedname_r.dat layout (as siesta2wtb.py --rmatrix); r is spin diagonal"""
+    no = next(iter(X.values())).shape[0]
+    zero = np.zeros(3)
+    with open(path, "w") as f:
+        f.write(f"crystal2wtb.py: <m,0|r|n,R> (Angstrom) of the CRYSTAL basis of {source}\n")
+        f.write(f"{nspin * no}\n{len(X)}\n")
+        for (r1, r2, r3), Xr in X.items():
+            for s in range(nspin):
+                for n_ in range(no):
+                    for s2 in range(nspin):
+                        for m in range(no):
+                            x = Xr[m, n_] if s2 == s else zero
+                            f.write("%5d%5d%5d%5d%5d" % (r1, r2, r3, s2 * no + m + 1, s * no + n_ + 1)
+                                    + "".join("%16.10f%16.10f" % (v, 0.0) for v in x) + "\n")
+
+
+# ------------------------------------------------------------------ form factors
+# The Q sets, lattice vectors and the file writer are copied verbatim from wtb_formfactor.py (via
+# pyscf2wtb.py; if they change there, change them here too). F_mn(R; Q) = <m,0| exp(iQ.r) |n,R>, r from
+# the origin of the lattice; Q: the vectors of the BSE mesh (shortest images, as bse_q_images of
+# WanTiBEXOS) and the G != 0 with hbar^2 G^2/2m <= ff_ecut, computed analytically (ft_aopair). For SLAB
+# and POLYMER runs CRYSTAL sets the non-periodic lattice parameters formally to 500 A: only the periodic
+# directions are kept (G and R). File <name>-<TYPE>_ff.bin: 'WTBFF001'; norb, nR, nQ, ndir, nexc,
+# mesh(3); ecut; lat(3,3); tau(3,norb); R(3,nR); Qc(3,nQ); complex(4) F(norb,norb,nR,nQ).
+
+FF_MAGIC = b"WTBFF001"
+FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
+HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
+TOL_IMG = 1.0e-4                  # bse_q_images
+
+
+def recip(lat):
+    """rows b_i with a_i.b_j = 2 pi delta_ij"""
+    return 2.0 * np.pi * np.linalg.inv(np.asarray(lat, dtype=float)).T
+
+
+def direct_q(lat, mesh):
+    """crystal coordinates of the shortest images q - G of every vector q of
+    the mesh, all images of equal length (the choice of bse_q_images)"""
+    B = recip(lat)
+    mesh = np.asarray(mesh, dtype=int)
+    cand = np.array([(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)], float)
+    out = []
+    for idx in np.ndindex(*mesh):
+        d = np.array(idx, float) / mesh
+        g = np.rint(d) + cand
+        qc = d[None, :] - g
+        ql = np.linalg.norm(qc @ B, axis=1)
+        out.extend(qc[ql <= ql.min() * (1.0 + TOL_IMG) + 1.0e-6])
+    return np.array(out)
+
+
+def exchange_g(lat, ecut):
+    """crystal coordinates (integers) of the G != 0 with hbar^2 G^2/2m <= ecut,
+    by length"""
+    if ecut <= 0:
+        return np.zeros((0, 3))
+    B = recip(lat)
+    gmax = np.sqrt(ecut / HB2M2)
+    n = [int(np.ceil(gmax / np.linalg.norm(b))) + 1 for b in B]
+    h = np.array(np.meshgrid(*[np.arange(-m, m + 1) for m in n], indexing="ij")).reshape(3, -1).T
+    g2 = np.sum((h @ B) ** 2, axis=1)
+    keep = (g2 > 1e-12) & (HB2M2 * g2 <= ecut * (1 + 1e-12))
+    h, g2 = h[keep], g2[keep]
+    return h[np.lexsort((h[:, 2], h[:, 1], h[:, 0], np.round(g2, 9)))].astype(float)
+
+
+def lattice_vectors(lat, tau, radius, periodic=(True, True, True)):
+    """R (units of a_i) for which some pair of orbitals m (cell 0), n (cell R)
+    is closer than radius_m + radius_n, by length"""
+    lat = np.asarray(lat, float)
+    tau = np.asarray(tau, float)
+    radius = np.asarray(radius, float)
+    reach = 2.0 * radius.max() + (np.linalg.norm(np.ptp(tau, axis=0)) if len(tau) > 1 else 0.0)
+    # a box of lattice vectors large enough for that reach
+    recl = np.linalg.norm(recip(lat), axis=1) / (2.0 * np.pi)       # 1/(plane spacing)
+    nmax = [int(np.ceil(reach * recl[i])) + 1 if periodic[i] else 0 for i in range(3)]
+    R = np.array(np.meshgrid(*[np.arange(-m, m + 1) for m in nmax], indexing="ij")).reshape(3, -1).T
+    # per species-free test: the shortest orbital distance for each R
+    d = (R @ lat)[:, None, None, :] + tau[None, None, :, :] - tau[None, :, None, :]
+    ok = (np.linalg.norm(d, axis=-1) < radius[None, :, None] + radius[None, None, :]).any(axis=(1, 2))
+    R = R[ok]
+    return R[np.lexsort((R[:, 2], R[:, 1], R[:, 0], np.abs(R).sum(axis=1)))]
+
+
+def ff_file_size(norb, nR, nQ):
+    header = 8 + 8 * 4 + 8 + 9 * 8 + 3 * 8 * norb + 3 * 4 * nR + 3 * 8 * nQ
+    return header + 8 * norb * norb * nR * nQ
+
+
+def confirm_size(path, norb, nR, nQ, yes, ndir=None, nexc=None, hint=""):
+    """print the size the form-factor file will have; above FF_LIMIT ask (or stop)"""
+    size = ff_file_size(norb, nR, nQ)
+    parts = "" if ndir is None else " ({} direct, {} exchange)".format(ndir, nexc)
+    print("form factors: {} will take {:.3f} GB: {} orbitals, {} lattice vectors, {} Q vectors{}".format(
+        path, size / 1e9, norb, nR, nQ, parts), flush=True)
+    if size <= FF_LIMIT or yes:
+        return True
+    msg = "{} would take {:.2f} GB, more than 1 GB".format(path, size / 1e9)
+    if sys.stdin is not None and sys.stdin.isatty():
+        ans = input(msg + ". Write it? [y/N] ")
+        if ans.strip().lower() in ("y", "yes"):
+            return True
+        raise SystemExit("stopped before computing the form factors")
+    raise SystemExit(msg + "; run again with --yes to write it anyway (or reduce --mesh or --ff-ecut"
+                     + hint + ")")
+
+
+class FFWriter:
+    """the form-factor file: header, then F on a memory map filled pair by pair"""
+
+    def __init__(self, path, lat, tau, R, Qc, ndir, mesh, ecut):
+        norb, nR, nQ = len(tau), len(R), len(Qc)
+        self.shape = (nQ, nR, norb, norb)            # C order: m fastest = F(m,n,iR,iQ)
+        with open(path, "wb") as f:
+            f.write(FF_MAGIC)
+            np.array([norb, nR, nQ, ndir, nQ - ndir, *mesh], dtype="<i4").tofile(f)
+            np.array([ecut], dtype="<f8").tofile(f)
+            np.asarray(lat, dtype="<f8").tofile(f)
+            np.asarray(tau, dtype="<f8").tofile(f)
+            np.asarray(R, dtype="<i4").tofile(f)
+            np.asarray(Qc, dtype="<f8").tofile(f)
+            self.offset = f.tell()
+            f.truncate(self.offset + 8 * int(np.prod(self.shape)))
+        self.F = np.memmap(path, dtype="<c8", mode="r+", offset=self.offset, shape=self.shape)
+
+    def close(self):
+        self.F.flush()
+        del self.F
+
+
+def read_ff(path):
+    """the arrays of a form-factor file; F as a read-only memory map (nQ, nR, n, m)"""
+    with open(path, "rb") as f:
+        if f.read(8) != FF_MAGIC:
+            raise ValueError("{} is not a WanTiBEXOS form-factor file".format(path))
+        norb, nR, nQ, ndir, nexc, m1, m2, m3 = np.fromfile(f, dtype="<i4", count=8)
+        ecut = float(np.fromfile(f, dtype="<f8", count=1)[0])
+        lat = np.fromfile(f, dtype="<f8", count=9).reshape(3, 3)
+        tau = np.fromfile(f, dtype="<f8", count=3 * norb).reshape(norb, 3)
+        R = np.fromfile(f, dtype="<i4", count=3 * nR).reshape(nR, 3)
+        Qc = np.fromfile(f, dtype="<f8", count=3 * nQ).reshape(nQ, 3)
+        off = f.tell()
+    F = np.memmap(path, dtype="<c8", mode="r", offset=off, shape=(nQ, nR, norb, norb))
+    return {"lat": lat, "tau": tau, "R": R, "Qc": Qc, "ndir": int(ndir), "nexc": int(nexc),
+            "mesh": (int(m1), int(m2), int(m3)), "ecut": ecut, "F": F}
+
+
+def atom_radius(cell, a, precision=1e-8):
+    """the largest cutoff radius (A) of the shells of atom a (pyscf.pbc.gto.cell.bas_rcut)"""
+    from pyscf.pbc.gto.cell import bas_rcut
+    return max(bas_rcut(cell, ib, precision) for ib in range(cell.nbas) if cell.bas_atom(ib) == a) * BOHR
+
+
+def formfactor_file_crystal(path, cell, perm, d, S_cr, kind, mesh, ecut, yes, periodic, tol=1e-8):
+    """<name>-<TYPE>_ff.bin on CRYSTAL's AOs by PySCF's analytic Fourier transform of Gaussian pairs
+    (pyscf.gto.ft_ao.ft_aopair, as pyscf2wtb.py): F_mn(R; Q) exactly, for a molecule made of the cell and the
+    cell shifted by R, G = -Q; the same F on both spin blocks for SP. Returns the largest |F(R; 0) - S(R)|
+    against the printed overlap."""
+    from pyscf import gto as mgto
+    from pyscf.gto.ft_ao import ft_aopair
+    nspin = 1 if kind == "NP" else 2
+    lat = cell.lattice_vectors() * BOHR
+    xyz = cell.atom_coords() * BOHR
+    no = cell.nao_nr()
+    atom_p = np.array([x[0] for x in pyscf_order(cell)])
+    atom_c = atom_p[perm]
+    rads = [atom_radius(cell, a, tol) for a in range(cell.natm)]
+    tau = xyz[atom_c]
+    R = lattice_vectors(lat, tau, np.array(rads)[atom_c], periodic=periodic)
+    Qd, Qe = direct_q(lat, mesh), exchange_g(lat, ecut)
+    Qe = Qe[np.all((Qe == 0) | np.array(periodic)[None, :], axis=1)]
+    Qc = np.vstack([Qd, Qe])
+    confirm_size(path, nspin * no, len(R), len(Qc), yes, len(Qd), len(Qe))
+    Gv = -(Qc @ recip(lat)) * BOHR                           # 1/bohr, G = -Q
+    writer = FFWriter(path, lat, np.vstack([tau] * nspin), R, Qc, len(Qd), mesh, ecut)
+
+    def as_mol(c):
+        m = mgto.Mole()
+        m.atom = [(c.atom_symbol(i), c.atom_coord(i)) for i in range(c.natm)]
+        m.basis, m.unit, m.cart, m.verbose = c._basis, "Bohr", c.cart, 0
+        m.spin = int(sum(mgto.charge(c.atom_symbol(i)) for i in range(c.natm))) % 2
+        return m.build(False, False)
+
+    m0 = as_mol(cell)
+    nb0 = m0.nbas
+    dd = np.outer(d, d)
+    for iR, Rv in enumerate(R):
+        mm = mgto.conc_mol(m0, as_mol(shifted(cell, Rv)))
+        F = np.asarray(ft_aopair(mm, Gv, shls_slice=(0, nb0, nb0, 2 * nb0)))      # (nQ, n(cell 0), n(cell R))
+        F = (F[:, perm][:, :, perm] * dd[None]).transpose(0, 2, 1).astype(np.complex64)   # (nQ, n, m)
+        for s_ in range(nspin):
+            writer.F[:, iR, s_ * no:(s_ + 1) * no, s_ * no:(s_ + 1) * no] = F
+    writer.close()
+    ff = read_ff(path)
+    iq0 = int(np.argmin(np.abs(Qd).sum(axis=1)))
+    dS = 0.0
+    for iR, Rv in enumerate(R):
+        S = S_cr.get(tuple(int(x) for x in Rv))
+        if S is not None:
+            dS = max(dS, float(np.abs(np.asarray(ff["F"][iq0, iR]).T[:no, :no] - S).max()))
+    return dS, len(Qd), len(Qe)
+
+
+def basis_integrals(args, data, out_dim, output_file):
+    """--rmatrix / --formfactor: the basis of the .d12 matched to CRYSTAL's AOs on the printed overlap"""
+    crow, atoms = crystal_order(args.file)
+    n = len(crow)
+    S_cr = data["overlap_cells"]
+    kind = "NP" if out_dim == n else "SP"
+    if args.geometry:
+        lat, pos = read_scf_geometry(args.geometry)
+        if len(pos) != len(atoms) or np.abs(pos - np.array([p for _, p in atoms])).max() > 2e-3:
+            raise SystemExit(f"{args.geometry}: the atoms differ from the ones of {args.file} (same run?)")
+        atoms = [(sp, p) for (sp, _), p in zip(atoms, pos)]
+        src = "geometry of " + os.path.basename(args.geometry)
+    else:
+        lat = np.array(data["lattice_vectors"])
+        src = "geometry of the properties output (lattice 5 decimals, atoms 3 decimals in bohr; --geometry for 12 digits)"
+    periodic = [bool(np.linalg.norm(v) < 499.0) for v in lat]       # CRYSTAL: 500 A for non-periodic directions
+    cell = build_basis_cell(atoms, lat, read_d12_shells(args.d12))
+    if cell.nao_nr() != n:
+        raise SystemExit(f"the .d12 gives {cell.nao_nr()} AOs, the output {n}")
+    perm, d, dS = match_basis(cell, crow, S_cr)
+    print(f"   [INFO] basis of {os.path.basename(args.d12)} ({src}): max |S_PySCF(R) - S_CRYSTAL(R)| = {dS:.1e} "
+          "(the printed S has 5 decimals)")
+    if dS > 1e-4:
+        print("   [WARNING] the basis of the .d12 does not reproduce the overlap of the output", file=sys.stderr)
+    base = os.path.splitext(output_file)[0]
+    if args.rmatrix:
+        Rs = sorted(S_cr)
+        X, Sa = position_matrix(cell, Rs, perm, d)
+        dd, dt = r_checks(X, Sa, np.array([atoms[a][1] for a, _, _ in crow]), lat)
+        print(f"   [INFO] r checks: max |<i|r|i> - tau_i| = {dd:.1e} A; max |X_ij(R) - X_ji(-R) - R S_ij(R)| = {dt:.1e} A")
+        rfile = base + "_r.dat"
+        write_rmatrix(rfile, X, 1 if kind == "NP" else 2, os.path.basename(args.d12))
+        print(f"   [INFO] Created {rfile} (BSE_CENTER_FILE)")
+    if args.formfactor:
+        ffile = base + "_ff.bin"
+        dF, nd, ne = formfactor_file_crystal(ffile, cell, perm, d, S_cr, kind, tuple(args.mesh), args.ff_ecut,
+                                             args.yes, periodic)
+        print(f"   [INFO] Created {ffile} (BSE_FF_FILE; analytic); max |F(R;0) - S(R)| = {dF:.1e} (printed S)")
+
+
 # ================= MAIN EXECUTION =================
 
 if __name__ == "__main__":
@@ -434,6 +908,23 @@ if __name__ == "__main__":
         help="Scissor operator in eV written in the header of the .ham file [0.0]"
     )
     
+    parser.add_argument("--d12", default=None,
+                        help="--rmatrix/--formfactor (required): the CRYSTAL input of the run, for the basis set in full "
+                             "precision (user-defined shells)")
+    parser.add_argument("--geometry", default=None,
+                        help="--rmatrix/--formfactor: output of the SCF run, for the lattice and the atoms with 12 digits "
+                             "[the properties output: lattice 5 decimals, atoms 3 decimals in bohr]")
+    parser.add_argument("--rmatrix", action="store_true",
+                        help="also write <output>_r.dat, <m,0|r|n,R> of the basis (analytic, PySCF; needs --d12)")
+    parser.add_argument("--formfactor", action="store_true",
+                        help="also write <output>_ff.bin, the form factors <m,0|exp(iQ.r)|n,R> of the basis for the BSE "
+                             "(analytic, PySCF; needs --d12 and --mesh)")
+    parser.add_argument("--mesh", type=int, nargs=3, default=None, metavar=("NGX", "NGY", "NGZ"),
+                        help="--formfactor: the k-point mesh of the BSE (required)")
+    parser.add_argument("--ff-ecut", type=float, default=100.0,
+                        help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV (periodic directions only) [100]")
+    parser.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
+
     parser.add_argument(
         "--output", "-o",
         default="crystal_tb.ham",
@@ -442,6 +933,10 @@ if __name__ == "__main__":
 
     # Parse Arguments
     args = parser.parse_args()
+    if (args.rmatrix or args.formfactor) and not args.d12:
+        parser.error("--rmatrix and --formfactor need --d12 (the CRYSTAL input with the basis set)")
+    if args.formfactor and args.mesh is None:
+        parser.error("--formfactor needs --mesh NGX NGY NGZ")
 
     # Determine Output Filename
     if args.output != "crystal_tb.ham":
@@ -458,6 +953,8 @@ if __name__ == "__main__":
     final_dim, final_cells = write_ham_file(extracted_data, output_file, args.type, args.scissor)
     bname, why = write_basis_set(args.file, final_dim, os.path.dirname(os.path.abspath(output_file)))
     print("   [INFO] {} ({})".format("Created " + bname if bname else "basis_set not written", why))
+    if args.rmatrix or args.formfactor:
+        basis_integrals(args, extracted_data, final_dim, output_file)
     
     # Print Footer
     print_footer(output_file, final_dim, final_cells)

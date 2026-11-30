@@ -61,6 +61,20 @@ It prints the check of the basis (overlap of PySCF's basis against CRYSTAL's S(R
 of CRYSTAL's printout) and writes `crystal-SOC.dat` (`DFT= S`, spin up block then down) and
 `basis_set-SOC`. Without SOC: `python3 ../crystal2wtb.py -f ../crystal/mos2_1c.prop.out`.
 
+Position matrix and form factors for the BSE (optional; analytic, with PySCF, from the basis set written in the
+`.d12`; `--geometry` takes the lattice and the atoms with 12 digits from the output of the SCF run):
+
+```bash
+python3 ../crystal2wtb-soc.py ../crystal/mos2_1c.prop.out ../crystal/mos2_1c.d12 --geometry ../crystal/mos2_1c.out \
+        --rmatrix --formfactor --ff-mesh 12 12 1                 # + crystal-SOC_r.dat, crystal-SOC_ff.bin
+python3 ../crystal2wtb.py -f ../crystal/mos2_1c.prop.out --d12 ../crystal/mos2_1c.d12 \
+        --geometry ../crystal/mos2_1c.out --rmatrix               # without SOC: <output>_r.dat
+```
+
+The check of the basis then compares the overlap of the `.d12` basis with the printed one (~1e-5, its 5
+decimals). `--ff-mesh` (`--mesh` for `crystal2wtb.py`) must be the k mesh of the BSE run; for a slab only the
+in-plane G vectors enter (CRYSTAL sets the vacuum direction to 500 Å).
+
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
@@ -87,6 +101,12 @@ All the options of the converter, as printed by its `--help` (the converter is t
 | `--name` | NAME | prefix of the TB file [crystal] |
 | `--efermi` | EFERMI | energy zero in eV [midgap of a k mesh] |
 | `--mesh` | MESH MESH MESH | k mesh of the ECPso Fourier transform [12 12 1 for slabs, 8 8 8 otherwise] |
+| `--geometry` | GEOMETRY | output of the SCF run, for the lattice and the atoms with 12 digits [the properties output: lattice 5 decimals, atoms 3 decimals in bohr] |
+| `--rmatrix` | — | also write &lt;name&gt;-SOC_r.dat, &lt;m,0\|r\|n,R&gt; of the basis (analytic) |
+| `--formfactor` | — | also write &lt;name&gt;-SOC_ff.bin, the form factors &lt;m,0\|exp(iQ.r)\|n,R&gt; of the basis for the BSE (analytic; needs --ff-mesh) |
+| `--ff-mesh` | NGX NGY NGZ | --formfactor: the k-point mesh of the BSE (required; --mesh is the ECPso mesh) |
+| `--ff-ecut` | FF_ECUT | --formfactor: exchange term up to hbar^2 G^2/2m &lt;= this, eV (periodic directions only) [100] |
+| `--yes` | — | --formfactor: write the file even when it exceeds 1 GB |
 
 `crystal2wtb.py` (model without SOC):
 
@@ -96,9 +116,17 @@ All the options of the converter, as printed by its `--help` (the converter is t
 | `--file`, `-f` | FILE | CRYSTAL properties output with the cell matrices (input; required) |
 | `--type`, `-t` | NP\|SP\|AUTO | Calculation type: NP (closed shell), SP (spin polarized: alpha and beta Fock matrices) or AUTO (detected from the output) [AUTO] |
 | `--scissor`, `-s` | SCISSOR | Scissor operator in eV written in the header of the .ham file [0.0] |
+| `--d12` | D12 | --rmatrix/--formfactor (required): the CRYSTAL input of the run, for the basis set in full precision (user-defined shells) |
+| `--geometry` | GEOMETRY | --rmatrix/--formfactor: output of the SCF run, for the lattice and the atoms with 12 digits [the properties output: lattice 5 decimals, atoms 3 decimals in bohr] |
+| `--rmatrix` | — | also write &lt;output&gt;_r.dat, &lt;m,0\|r\|n,R&gt; of the basis (analytic, PySCF; needs --d12) |
+| `--formfactor` | — | also write &lt;output&gt;_ff.bin, the form factors &lt;m,0\|exp(iQ.r)\|n,R&gt; of the basis for the BSE (analytic, PySCF; needs --d12 and --mesh) |
+| `--mesh` | NGX NGY NGZ | --formfactor: the k-point mesh of the BSE (required) |
+| `--ff-ecut` | FF_ECUT | --formfactor: exchange term up to hbar^2 G^2/2m &lt;= this, eV (periodic directions only) [100] |
+| `--yes` | — | --formfactor: write the file even when it exceeds 1 GB |
 | `--output`, `-o` | OUTPUT | Output tight-binding file; basis_set-NP/SP is written in the same folder [crystal_tb.ham] |
 
 ## Reference
 
 Validated on MoS₂ (a = 3.19 Å): SOC bands of the interface against
-CRYSTAL's 2NDVARIAT within 1.8e-3 eV (5 printed digits), spin splitting at K 0.1019 vs 0.1020 eV.
+CRYSTAL's 2NDVARIAT within 1.8e-3 eV (5 printed digits), spin splitting at K 0.1019 vs 0.1020 eV. Basis of the
+`.d12` (f shell on Mo included) against the printed overlap within 1.0e-5; ⟨i|r|i⟩ = τ_i within 5e-11 Å.
