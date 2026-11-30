@@ -3,6 +3,7 @@ __version__ = "1.2.0"
 
 # Import Library
 
+import struct
 import numpy as np
 import os
 import re
@@ -578,8 +579,87 @@ def write_basis_set(directory, nbasis, pol_flag):
     return name, "{} functions per spin".format(nbasis)
 
 
-def write_wantibexos(h_real,s_real,scisor,directory, pol_flag):
+# ------------------------------------------------------------------ tight-binding file: text or binary (--format)
+# The binary layout WTBTB001 of wtb_tbfile.py (BinaryWriter copied verbatim from it, as in siesta2wtb.py; if the
+# layout changes there, change it here too): the same H(R), S(R) as the text file, in single precision and only the
+# non-zero elements; wtb.x reads it with PARAMS_FORMAT= "binary" (the text file with PARAMS_FORMAT= "text").
+TB_MAGIC = b'WTBTB001'
+TB_VERSION = 1
+
+
+def _systype(text):
+    return text.strip()[:4].ljust(4).encode('ascii')
+
+
+class BinaryWriter(object):
+    """f = BinaryWriter(fname, systype, scissor, fermi, lattice, rvec, nbasis); f.add(i, j, reH, imH, S) per lattice
+    vector in the order of rvec (1-based index arrays and the values of the stored elements); f.close()"""
+
+    def __init__(self, fname, systype, scissor, fermi, lattice, rvec, nbasis):
+        rvec = np.asarray(rvec, dtype=np.float64).reshape(-1, 3)
+        self.nvec, self.nbasis, self.added, self.stored = len(rvec), int(nbasis), 0, 0
+        self.f = open(fname, 'wb')
+        self.f.write(TB_MAGIC + struct.pack('<iiiff', TB_VERSION, self.nbasis, self.nvec, scissor, fermi) + _systype(systype))
+        self.f.write(np.asarray(lattice, dtype='<f4').reshape(3, 3).tobytes())
+        self.f.write(np.ascontiguousarray(rvec.T, dtype='<f4').tobytes())
+
+    def add(self, i, j, reH, imH, S):
+        n = len(i)
+        self.f.write(struct.pack('<q', n))
+        self.f.write(np.asarray(i, dtype='<i4').tobytes())
+        self.f.write(np.asarray(j, dtype='<i4').tobytes())
+        for a in (reH, imH, S):
+            self.f.write(np.asarray(a, dtype='<f4').tobytes())
+        self.added += 1
+        self.stored += n
+
+    def add_block(self, reH, imH, S):
+        """one lattice vector as dense (N, N) arrays [row, column]: the elements where any of the three is non-zero"""
+        reH, imH, S = (np.asarray(a, dtype=np.float32) for a in (reH, imH, S))
+        col, row = np.nonzero(((reH != 0) | (imH != 0) | (S != 0)).T)         # sorted by column, then row
+        self.add(row + 1, col + 1, reH[row, col], imH[row, col], S[row, col])
+
+    def close(self):
+        self.f.close()
+        if self.added != self.nvec:
+            raise RuntimeError('%d lattice vectors written, the header says %d' % (self.added, self.nvec))
+
+
+def write_tb_binary(path, kind, lat, images, scissor=0.0, fermi=0.0):
+    """the binary tight-binding file from images [(Cartesian translation (A), H (N, N) [row, column] eV, S (N, N))];
+    returns a short description for the log"""
+    images = list(images)
+    nb = np.asarray(images[0][1]).shape[0]
+    w = BinaryWriter(str(path), kind, float(scissor), float(fermi), lat, [t for t, _, _ in images], nb)
+    for _, H, S in images:
+        H = np.asarray(H)
+        w.add_block(H.real, H.imag if np.iscomplexobj(H) else np.zeros_like(H, dtype=float), np.real(S))
+    w.close()
+    return "binary, {} of {} elements stored, {:.1f} MB".format(w.stored, len(images) * nb * nb,
+                                                                 os.path.getsize(str(path)) / 1e6)
+
+
+def tb_name(path, fmt):
+    """the name of the tight-binding file: the text name, or the same with .bin for the binary layout"""
+    if fmt != "binary":
+        return path
+    p = str(path)
+    stem = p[:p.rfind(".")] if "." in os.path.basename(p) else p
+    return type(path)(stem + ".bin") if not isinstance(path, str) else stem + ".bin"
+
+
+FORMAT_HELP = ("layout of the tight-binding file: text (PARAMS_FORMAT= \"text\" in wtb.x) or binary WTBTB001, the same "
+               "name with .bin (sparse, single precision; PARAMS_FORMAT= \"binary\"; the layout of siesta2wtb.py and "
+               "wtb_tbfile.py) [text]")
+
+
+def write_wantibexos(h_real,s_real,scisor,directory, pol_flag, fmt="text"):
     lattice=read_lattice_vectors_from_geometry(directory+"/geometry.in")
+    if fmt == "binary":
+        how = write_tb_binary("fhi_tb.bin", pol_flag, lattice, [(np.array(k, float), h_real[k], s_real[k]) for k in h_real],
+                              scissor=float(scisor))
+        print(f"[INFO] fhi_tb.bin written ({how})")
+        return
     outfile = open("fhi_tb.ham", "w")
     outfile.write(f"{pol_flag}\n")
     outfile.write(f"{scisor}\n")
@@ -593,9 +673,11 @@ def write_wantibexos(h_real,s_real,scisor,directory, pol_flag):
     for k in h_real.keys():
         h_matrix=h_real[k]
         s_matrix=s_real[k]
-        for (i, j), el in np.ndenumerate(h_matrix):
-            s_el=s_matrix[i,j]
-            outfile.write(f"{k[0]:.8f}  {k[1]:.8f}  {k[2]:.8f} {i+1}  {j+1}  {el.real:.8f}  {el.imag:.8f}  {s_el.real:.8f}\n")
+        nb = h_matrix.shape[0]
+        for j in range(nb):                 # row index i fastest: the order wtb.x reads (it skips the i j columns)
+            for i in range(nb):
+                el, s_el = h_matrix[i, j], s_matrix[i, j]
+                outfile.write(f"{k[0]:.8f}  {k[1]:.8f}  {k[2]:.8f} {i+1}  {j+1}  {el.real:.8f}  {el.imag:.8f}  {s_el.real:.8f}\n")
     outfile.close()
     return
 
@@ -678,7 +760,7 @@ def main_generator_kpoints(nk,shift=False):
     print_footer_kp()
     return
 
-def main_generator_hamiltonian(nk,directory,shift=False,method='vec',force_h=False, imag_threshold=None,simmetrization=False, polarization='np'):
+def main_generator_hamiltonian(nk,directory,shift=False,method='vec',force_h=False, imag_threshold=None,simmetrization=False, polarization='np', fmt='text'):
     print_header()
     
     is_spin = (polarization == 'sp')
@@ -717,8 +799,8 @@ def main_generator_hamiltonian(nk,directory,shift=False,method='vec',force_h=Fal
     print("\n[INFO] Overlap Matrix in Real Space:")
     check=analyze_matrices(SR_dict)
     print("\n[INFO] Write in Wantibexos format...")
-    write_wantibexos(HR_dict,SR_dict,scisor,directory, polarization.upper())
-    print("\n[INFO] Complete. Created a file fhi_tb.ham !")
+    write_wantibexos(HR_dict,SR_dict,scisor,directory, polarization.upper(), fmt)
+    print("\n[INFO] Complete. Created a file {} !".format("fhi_tb.bin" if fmt == "binary" else "fhi_tb.ham"))
     dim = next(iter(HR_dict.values())).shape[0]
     bname, why = write_basis_set(directory, dim // 2 if is_spin else dim, polarization.upper())
     print("[INFO] {} ({})".format("Created " + bname if bname else "basis_set not written", why))
@@ -862,7 +944,7 @@ def write_tb_rowfast(path, kind, lat, cells):
 
 
 def main_realspace(filename, directory, name, soc, efermi, nelec, rmatrix=False, formfactor=False,
-                  mesh=None, ff_ecut=100.0, yes=False):
+                  mesh=None, ff_ecut=100.0, yes=False, fmt="text"):
     """aims2wtb.py --realspace: H(R), S(R) (and the SOC term) from realspace-hs-soc.out"""
     # the atom of each basis function (from control.in/geometry.in) and the wrap of FHI-aims
     radial = read_species_radial_l(os.path.join(directory, "control.in"))
@@ -896,11 +978,15 @@ def main_realspace(filename, directory, name, soc, efermi, nelec, rmatrix=False,
     else:
         ef, why = efermi, "--efermi"
     cells = {R: (H - ef * S, S) for R, (H, S) in cells.items()}
-    out = f"{name}-{kind}.dat"
-    write_tb_rowfast(out, kind, lat, cells)
+    out = tb_name(f"{name}-{kind}.dat", fmt)
+    if fmt == "binary":
+        _layout = write_tb_binary(out, kind, lat, [(np.array(R) @ lat, H, S) for R, (H, S) in cells.items()])
+    else:
+        write_tb_rowfast(out, kind, lat, cells)
+        _layout = "text"
     print(f"{filename}: {kind}, {n} orbitals{' x 2 spins' if kind != 'NP' else ''}, {len(cells)} R vectors; "
           f"E_F = {ef:.6f} eV ({why}); file holds H - E_F S")
-    print(f"written: {out} (PARAMS_FILE, DFT= S)")
+    print(f"written: {out} (PARAMS_FILE, DFT= S; {_layout})")
     bname, why = write_basis_set(directory, n, kind)
     print(f"written: {bname}" if bname else f"WARNING: basis_set not written: {why}")
     if rmatrix or formfactor:
@@ -1460,6 +1546,7 @@ def main():
     # ARGUMENT FOR POLARIZATION
     parser.add_argument('--polarization', choices=['np', 'sp'], default='np', help='--wtb: np (spin unpolarized) or sp (spin polarized: up and down blocks on the diagonal) [np]')
 
+    parser.add_argument("--format", choices=("text", "binary"), default="text", help="--wtb/--realspace: " + FORMAT_HELP)
     args = parser.parse_args()
     if (args.kpoints or args.wtb) and args.nk is None:
         parser.error("--nk is required with --kpoints and --wtb")
@@ -1470,7 +1557,7 @@ def main():
         parser.error("--formfactor needs --mesh NGX NGY NGZ")
     if args.realspace:
         main_realspace(args.realspace, args.directory, args.name, not args.no_soc, args.efermi, args.nelec,
-                       args.rmatrix, args.formfactor, args.mesh, args.ff_ecut, args.yes)
+                       args.rmatrix, args.formfactor, args.mesh, args.ff_ecut, args.yes, args.format)
     elif args.kpoints:
         main_generator_kpoints(args.nk,args.shift)
 
@@ -1488,7 +1575,8 @@ def main():
             force_h=args.force_hermitian,
             imag_threshold=args.imag_threshold,
             simmetrization=args.symmetrize,
-            polarization=args.polarization)
+            polarization=args.polarization,
+            fmt=args.format)
 
 if __name__ == "__main__":
     main()

@@ -11,4 +11,5 @@
 \texttt{-{}-ff-spacing} & \texttt{FF\_SPACING} & -{}-formfactor: real-space grid spacing, A [0.2: the Gaussians are smooth; F(R;0) = S to \textasciitilde{}1e-5 for MoS2/DZVP-MOLOPT-SR] \\
 \texttt{-{}-basis-file} & \texttt{FILE} & -{}-rmatrix/-{}-formfactor: CP2K basis file(s) [BASIS\_SET\_FILE\_NAME of the log, next to it or in \$CP2K\_DATA\_DIR] \\
 \texttt{-{}-yes} & --- & -{}-formfactor: write the file even when it exceeds 1 GB \\
+\texttt{-{}-format} & \texttt{text\textbar{}binary} & layout of the tight-binding file: text (PARAMS\_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS\_FORMAT= "binary"; the layout of siesta2wtb.py and wtb\_tbfile.py) [text] \\
 \end{optiontable}

@@ -86,6 +86,7 @@ Runs with the Python of PAOFLOW, with `mpirun` for PAOFLOW's MPI parallelism.
 | `--ff-spacing` | FF_SPACING | --formfactor: real-space grid spacing, A [the FFT grid of the pw.x cutoff] |
 | `--ff-tail` | FF_TAIL | --formfactor: norm left outside the radius of each Loewdin orbital [1e-3] (the box-state bases: 1e-1 for standard, 3e-2 for extended, see README) |
 | `--yes` | — | --formfactor: write the file even when it exceeds 1 GB |
+| `--format` | text\|binary | DFT= S file tb-NP: layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
 
 ## Reference
 

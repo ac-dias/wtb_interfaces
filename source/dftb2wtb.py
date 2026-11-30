@@ -10,6 +10,7 @@
 import argparse
 import os
 import sys
+import struct
 import numpy as np
 
 HARTREE_EV = 27.211386245988          # the value of DFTB+ (Hartree__eV in common/constants.F90)
@@ -739,8 +740,87 @@ def formfactor_file(path, atoms, sites, lattice, S0, nspin, mesh, ecut, yes, dim
     return dS
 
 
-def write_wantibexos(h_real, s_real, lattice, tp, scisor, ef, norb):
-    outfile_name = "dftb.ham"
+# ------------------------------------------------------------------ tight-binding file: text or binary (--format)
+# The binary layout WTBTB001 of wtb_tbfile.py (BinaryWriter copied verbatim from it, as in siesta2wtb.py; if the
+# layout changes there, change it here too): the same H(R), S(R) as the text file, in single precision and only the
+# non-zero elements; wtb.x reads it with PARAMS_FORMAT= "binary" (the text file with PARAMS_FORMAT= "text").
+TB_MAGIC = b'WTBTB001'
+TB_VERSION = 1
+
+
+def _systype(text):
+    return text.strip()[:4].ljust(4).encode('ascii')
+
+
+class BinaryWriter(object):
+    """f = BinaryWriter(fname, systype, scissor, fermi, lattice, rvec, nbasis); f.add(i, j, reH, imH, S) per lattice
+    vector in the order of rvec (1-based index arrays and the values of the stored elements); f.close()"""
+
+    def __init__(self, fname, systype, scissor, fermi, lattice, rvec, nbasis):
+        rvec = np.asarray(rvec, dtype=np.float64).reshape(-1, 3)
+        self.nvec, self.nbasis, self.added, self.stored = len(rvec), int(nbasis), 0, 0
+        self.f = open(fname, 'wb')
+        self.f.write(TB_MAGIC + struct.pack('<iiiff', TB_VERSION, self.nbasis, self.nvec, scissor, fermi) + _systype(systype))
+        self.f.write(np.asarray(lattice, dtype='<f4').reshape(3, 3).tobytes())
+        self.f.write(np.ascontiguousarray(rvec.T, dtype='<f4').tobytes())
+
+    def add(self, i, j, reH, imH, S):
+        n = len(i)
+        self.f.write(struct.pack('<q', n))
+        self.f.write(np.asarray(i, dtype='<i4').tobytes())
+        self.f.write(np.asarray(j, dtype='<i4').tobytes())
+        for a in (reH, imH, S):
+            self.f.write(np.asarray(a, dtype='<f4').tobytes())
+        self.added += 1
+        self.stored += n
+
+    def add_block(self, reH, imH, S):
+        """one lattice vector as dense (N, N) arrays [row, column]: the elements where any of the three is non-zero"""
+        reH, imH, S = (np.asarray(a, dtype=np.float32) for a in (reH, imH, S))
+        col, row = np.nonzero(((reH != 0) | (imH != 0) | (S != 0)).T)         # sorted by column, then row
+        self.add(row + 1, col + 1, reH[row, col], imH[row, col], S[row, col])
+
+    def close(self):
+        self.f.close()
+        if self.added != self.nvec:
+            raise RuntimeError('%d lattice vectors written, the header says %d' % (self.added, self.nvec))
+
+
+def write_tb_binary(path, kind, lat, images, scissor=0.0, fermi=0.0):
+    """the binary tight-binding file from images [(Cartesian translation (A), H (N, N) [row, column] eV, S (N, N))];
+    returns a short description for the log"""
+    images = list(images)
+    nb = np.asarray(images[0][1]).shape[0]
+    w = BinaryWriter(str(path), kind, float(scissor), float(fermi), lat, [t for t, _, _ in images], nb)
+    for _, H, S in images:
+        H = np.asarray(H)
+        w.add_block(H.real, H.imag if np.iscomplexobj(H) else np.zeros_like(H, dtype=float), np.real(S))
+    w.close()
+    return "binary, {} of {} elements stored, {:.1f} MB".format(w.stored, len(images) * nb * nb,
+                                                                 os.path.getsize(str(path)) / 1e6)
+
+
+def tb_name(path, fmt):
+    """the name of the tight-binding file: the text name, or the same with .bin for the binary layout"""
+    if fmt != "binary":
+        return path
+    p = str(path)
+    stem = p[:p.rfind(".")] if "." in os.path.basename(p) else p
+    return type(path)(stem + ".bin") if not isinstance(path, str) else stem + ".bin"
+
+
+FORMAT_HELP = ("layout of the tight-binding file: text (PARAMS_FORMAT= \"text\" in wtb.x) or binary WTBTB001, the same "
+               "name with .bin (sparse, single precision; PARAMS_FORMAT= \"binary\"; the layout of siesta2wtb.py and "
+               "wtb_tbfile.py) [text]")
+
+
+def write_wantibexos(h_real, s_real, lattice, tp, scisor, ef, norb, fmt="text"):
+    outfile_name = tb_name("dftb.ham", fmt)
+    if fmt == "binary":
+        how = write_tb_binary(outfile_name, tp, lattice, [(h_real[k][0][0], h_real[k][0][1], s_real[k][0][1])
+                                                          for k in h_real], scissor=float(scisor), fermi=float(ef))
+        print(f"[OK] Output written successfully to {outfile_name} ({how}).")
+        return
     outfile = open(outfile_name, "w")
     outfile.write(f"{tp}\n")
     outfile.write(f"{scisor}\n")
@@ -864,6 +944,7 @@ def main():
                         help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV [100]")
     parser.add_argument("--yes", action="store_true",
                         help="--formfactor: write the file even when it exceeds 1 GB")
+    parser.add_argument("--format", choices=("text", "binary"), default="text", help=FORMAT_HELP)
     args = parser.parse_args()
     if (args.rmatrix == "wfc" or args.formfactor) and args.wfc is None:
         parser.error("{} needs the basis functions of the Slater-Koster set, which the .skf files do not contain: "
@@ -932,7 +1013,7 @@ def main():
             tp = 'SOC'
 
         print("\n[INFO] Writing Wantibexos Format...")
-        write_wantibexos(real_H, real_S, lattice, tp, sc, ef, norb)
+        write_wantibexos(real_H, real_S, lattice, tp, sc, ef, norb, args.format)
         bname, why = write_basis_set(geo, args.ham_s1, tp)
         print("[INFO] {} ({})".format("Created " + bname if bname else "basis_set not written", why))
         write_extras(args, geo, S0, norb_at, lattice, 1 if tp == "NP" else 2)
@@ -954,7 +1035,7 @@ def main():
         print("[OK] Block matrices completed without errors.")
         
         print("\n[INFO] Writing Wantibexos Format...")
-        write_wantibexos(real_H, real_S, lattice, tp, sc, ef, norb)
+        write_wantibexos(real_H, real_S, lattice, tp, sc, ef, norb, args.format)
         bname, why = write_basis_set(geo, args.ham_s1, tp)
         print("[INFO] {} ({})".format("Created " + bname if bname else "basis_set not written", why))
         write_extras(args, geo, S0, norb_at, lattice, 1 if tp == "NP" else 2)

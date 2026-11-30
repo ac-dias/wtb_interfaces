@@ -90,6 +90,7 @@ All the options of the converter, as printed by its `--help` (the converter is t
 | `--yes` | — | --formfactor: write the file even when it exceeds 1 GB |
 | `--paw-correction` | — | --rmatrix: add the PAW correction (atomic dipoles and dO of each projector) to the position matrix of the pseudo basis functions [off] |
 | `--soc` | — | add GPAW's spin-orbit coupling (the PAW-sphere term of gpaw.spinorbit, on the LCAO basis through the projections) to the scalar H of a spin-unpolarized run and write a SOC file (2n x 2n, spin up block first) [off] |
+| `--format` | text\|binary | layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
 
 ## Reference
 

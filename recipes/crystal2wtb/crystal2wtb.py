@@ -7,6 +7,7 @@ Converts CRYSTAL output files into real-space H(R) Hamiltonians
 for tight-binding models in Wantibexos format.
 """
 
+import struct
 import numpy as np
 import re
 import sys
@@ -296,9 +297,83 @@ def write_basis_set(filepath, out_dim, out_dir):
     return name, "{} orbitals per spin".format(len(orbs))
 
 
-def write_ham_file(data, output_path, calc_type, scissor_op):
+# ------------------------------------------------------------------ tight-binding file: text or binary (--format)
+# The binary layout WTBTB001 of wtb_tbfile.py (BinaryWriter copied verbatim from it, as in siesta2wtb.py; if the
+# layout changes there, change it here too): the same H(R), S(R) as the text file, in single precision and only the
+# non-zero elements; wtb.x reads it with PARAMS_FORMAT= "binary" (the text file with PARAMS_FORMAT= "text").
+TB_MAGIC = b'WTBTB001'
+TB_VERSION = 1
+
+
+def _systype(text):
+    return text.strip()[:4].ljust(4).encode('ascii')
+
+
+class BinaryWriter(object):
+    """f = BinaryWriter(fname, systype, scissor, fermi, lattice, rvec, nbasis); f.add(i, j, reH, imH, S) per lattice
+    vector in the order of rvec (1-based index arrays and the values of the stored elements); f.close()"""
+
+    def __init__(self, fname, systype, scissor, fermi, lattice, rvec, nbasis):
+        rvec = np.asarray(rvec, dtype=np.float64).reshape(-1, 3)
+        self.nvec, self.nbasis, self.added, self.stored = len(rvec), int(nbasis), 0, 0
+        self.f = open(fname, 'wb')
+        self.f.write(TB_MAGIC + struct.pack('<iiiff', TB_VERSION, self.nbasis, self.nvec, scissor, fermi) + _systype(systype))
+        self.f.write(np.asarray(lattice, dtype='<f4').reshape(3, 3).tobytes())
+        self.f.write(np.ascontiguousarray(rvec.T, dtype='<f4').tobytes())
+
+    def add(self, i, j, reH, imH, S):
+        n = len(i)
+        self.f.write(struct.pack('<q', n))
+        self.f.write(np.asarray(i, dtype='<i4').tobytes())
+        self.f.write(np.asarray(j, dtype='<i4').tobytes())
+        for a in (reH, imH, S):
+            self.f.write(np.asarray(a, dtype='<f4').tobytes())
+        self.added += 1
+        self.stored += n
+
+    def add_block(self, reH, imH, S):
+        """one lattice vector as dense (N, N) arrays [row, column]: the elements where any of the three is non-zero"""
+        reH, imH, S = (np.asarray(a, dtype=np.float32) for a in (reH, imH, S))
+        col, row = np.nonzero(((reH != 0) | (imH != 0) | (S != 0)).T)         # sorted by column, then row
+        self.add(row + 1, col + 1, reH[row, col], imH[row, col], S[row, col])
+
+    def close(self):
+        self.f.close()
+        if self.added != self.nvec:
+            raise RuntimeError('%d lattice vectors written, the header says %d' % (self.added, self.nvec))
+
+
+def write_tb_binary(path, kind, lat, images, scissor=0.0, fermi=0.0):
+    """the binary tight-binding file from images [(Cartesian translation (A), H (N, N) [row, column] eV, S (N, N))];
+    returns a short description for the log"""
+    images = list(images)
+    nb = np.asarray(images[0][1]).shape[0]
+    w = BinaryWriter(str(path), kind, float(scissor), float(fermi), lat, [t for t, _, _ in images], nb)
+    for _, H, S in images:
+        H = np.asarray(H)
+        w.add_block(H.real, H.imag if np.iscomplexobj(H) else np.zeros_like(H, dtype=float), np.real(S))
+    w.close()
+    return "binary, {} of {} elements stored, {:.1f} MB".format(w.stored, len(images) * nb * nb,
+                                                                 os.path.getsize(str(path)) / 1e6)
+
+
+def tb_name(path, fmt):
+    """the name of the tight-binding file: the text name, or the same with .bin for the binary layout"""
+    if fmt != "binary":
+        return path
+    p = str(path)
+    stem = p[:p.rfind(".")] if "." in os.path.basename(p) else p
+    return type(path)(stem + ".bin") if not isinstance(path, str) else stem + ".bin"
+
+
+FORMAT_HELP = ("layout of the tight-binding file: text (PARAMS_FORMAT= \"text\" in wtb.x) or binary WTBTB001, the same "
+               "name with .bin (sparse, single precision; PARAMS_FORMAT= \"binary\"; the layout of siesta2wtb.py and "
+               "wtb_tbfile.py) [text]")
+
+
+def write_ham_file(data, output_path, calc_type, scissor_op, fmt="text"):
     """
-    Writes the extracted data to the Wantibexos .ham format.
+    Writes the extracted data to the Wantibexos .ham format (fmt text) or to the binary WTBTB001 file (fmt binary).
     """
     print(f"   [INFO] Starting conversion and writing to {output_path}...")
     
@@ -310,6 +385,24 @@ def write_ham_file(data, output_path, calc_type, scissor_op):
         else:
             calc_type = "NP"
             print("   [INFO] Auto-detected NP (Non-Polarized) calculation.")
+    if fmt == "binary":
+        vecs = np.array(data['lattice_vectors'], float)
+        dim = data['orbital_count']
+        z = np.zeros((dim, dim))
+        images = []
+        for R in sorted(data['overlap_cells'].keys()):
+            S = data['overlap_cells'][R]
+            Hu = data['fock_alpha_cells'].get(R, z) * HARTREE_TO_EV
+            if calc_type == "SP":
+                Hd = data['fock_beta_cells'].get(R, z) * HARTREE_TO_EV
+                H, S = np.block([[Hu, z], [z, Hd]]), np.block([[S, z], [z, S]])
+            else:
+                H = Hu
+            images.append((np.array(R) @ vecs, H, S))
+        how = write_tb_binary(output_path, calc_type, vecs, images, scissor=scissor_op,
+                              fermi=data['fermi_energy'] * HARTREE_TO_EV)
+        print(f"   [INFO] {output_path} written ({how})")
+        return images[0][1].shape[0], len(images)
 
     with open(output_path, 'w') as f:
         # Line 1: Calculation Type (NP or SP)
@@ -932,6 +1025,7 @@ if __name__ == "__main__":
     )
 
     # Parse Arguments
+    parser.add_argument("--format", choices=("text", "binary"), default="text", help=FORMAT_HELP)
     args = parser.parse_args()
     if (args.rmatrix or args.formfactor) and not args.d12:
         parser.error("--rmatrix and --formfactor need --d12 (the CRYSTAL input with the basis set)")
@@ -950,11 +1044,13 @@ if __name__ == "__main__":
     
     # Run Core Logic
     extracted_data = parse_crystal_output(args.file)
-    final_dim, final_cells = write_ham_file(extracted_data, output_file, args.type, args.scissor)
+    final_dim, final_cells = write_ham_file(extracted_data, tb_name(output_file, args.format), args.type, args.scissor,
+                                            args.format)
+    output_file_tb = tb_name(output_file, args.format)
     bname, why = write_basis_set(args.file, final_dim, os.path.dirname(os.path.abspath(output_file)))
     print("   [INFO] {} ({})".format("Created " + bname if bname else "basis_set not written", why))
     if args.rmatrix or args.formfactor:
         basis_integrals(args, extracted_data, final_dim, output_file)
     
     # Print Footer
-    print_footer(output_file, final_dim, final_cells)
+    print_footer(output_file_tb, final_dim, final_cells)

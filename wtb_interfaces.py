@@ -99,6 +99,12 @@ def formfactor_options(extra):
         opts += " --yes"
     return opts
 
+def tb_format():
+    """--format of the DFT= S converters: text (default) or the binary WTBTB001 file"""
+    fmt = menu_choice("Layout of the tight-binding file (--format)",
+                      [("text (default)", "text"), ("binary WTBTB001 (.bin, PARAMS_FORMAT= \"binary\")", "binary")], 1)
+    return " --format binary" if fmt == "binary" else ""
+
 def run_aims():
     """Interactive prompt to run aims2wtb.py"""
     print(f"\n{COLORS['blue']}--- FHI-aims to Wantibexos ---{COLORS['reset']}")
@@ -171,6 +177,8 @@ def run_aims():
         if shift_choice == "yes":
             cmd += " --shift"
 
+    if task != "--kpoints":
+        cmd += tb_format()
     execute_cmd(cmd)
 
 def run_crystal():
@@ -202,6 +210,7 @@ def run_crystal():
         geo = get_input("Output of the SCF run, for the geometry with 12 digits (--geometry) [blank: the properties output]", "")
         if geo:
             cmd += f" --geometry {q(geo)}"
+    cmd += tb_format()
     execute_cmd(cmd)
 
 def run_siesta():
@@ -259,6 +268,8 @@ def run_dftb():
     if sc and sc != "0.0":
         cmd += f" --sc {sc}"
         
+    cmd += tb_format()
+        
     execute_cmd(cmd)
 
 def run_paoflow():
@@ -294,6 +305,8 @@ def run_paoflow():
         cmd = f"mpirun -np {nproc} {PYTHON} {script_path}" + cmd + f" --npool {npool}"
     else:
         cmd = f"{PYTHON} {script_path}" + cmd
+
+    cmd += tb_format()
 
     execute_cmd(cmd)
 
@@ -338,6 +351,8 @@ def run_yaehmop():
         params = get_input("YAeHMOP parameter file(s) of the run (--params) [blank: exponents from the .out]", "")
         if params:
             cmd += f" --params {params}"
+
+    cmd += tb_format()
 
     execute_cmd(cmd)
 
@@ -389,6 +404,8 @@ def run_openmx():
                                ("Folder of the .pao files (--pao-dir) [blank: DATA.PATH of the input]",
                                 "--pao-dir", "")])
 
+    cmd += tb_format()
+
     execute_cmd(cmd)
 
 def run_cp2k():
@@ -413,6 +430,8 @@ def run_cp2k():
         if bf:
             cmd += f" --basis-file {bf}"
 
+    cmd += tb_format()
+
     execute_cmd(cmd)
 
 def run_abacus():
@@ -430,6 +449,8 @@ def run_abacus():
     if yes_no("Also write the position matrix (--rmatrix, from out_mat_r)?"):
         cmd += " --rmatrix"
     cmd += formfactor_options([("Real-space grid spacing in A (--ff-spacing)", "--ff-spacing", "0.15")])
+
+    cmd += tb_format()
 
     execute_cmd(cmd)
 
@@ -449,6 +470,7 @@ def run_pyscf():
     if yes_no("Also write the position matrix (--rmatrix, analytic)?"):
         cmd += " --rmatrix"
     cmd += formfactor_options([("Real-space grid spacing in A (--ff-spacing)", "--ff-spacing", "0.2")])
+    cmd += tb_format()
     execute_cmd(cmd)
 
 def run_gpaw():
@@ -462,6 +484,7 @@ def run_gpaw():
     ef = get_input("Energy zero in eV (--efermi) [blank: the Fermi level of the run]", "")
     if ef:
         cmd += f" --efermi {ef}"
+    cmd += tb_format()
     execute_cmd(cmd)
 
 def run_gaussian():
@@ -483,6 +506,7 @@ def run_gaussian():
     if yes_no("Also write the position matrix (--rmatrix, needs 5D 7F)?"):
         cmd += " --rmatrix"
     cmd += formfactor_options([])
+    cmd += tb_format()
     execute_cmd(cmd)
 
 def run_crystal_soc():
@@ -508,6 +532,7 @@ def run_crystal_soc():
     if yes_no("Also write the position matrix (--rmatrix)?"):
         cmd += " --rmatrix"
     cmd += formfactor_options([]).replace(" --mesh ", " --ff-mesh ")
+    cmd += tb_format()
     execute_cmd(cmd)
 
 def execute_cmd(cmd):

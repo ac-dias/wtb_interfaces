@@ -11,4 +11,5 @@
 \texttt{-{}-ff-ecut} & \texttt{FF\_ECUT} & -{}-formfactor: exchange term up to hbar\textasciicircum{}2 G\textasciicircum{}2/2m \textless{}= this, eV (periodic directions only) [100] \\
 \texttt{-{}-yes} & --- & -{}-formfactor: write the file even when it exceeds 1 GB \\
 \texttt{-{}-output,\allowbreak{} -o} & \texttt{OUTPUT} & Output tight-binding file; basis\_set-NP/SP is written in the same folder [crystal\_tb.ham] \\
+\texttt{-{}-format} & \texttt{text\textbar{}binary} & layout of the tight-binding file: text (PARAMS\_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS\_FORMAT= "binary"; the layout of siesta2wtb.py and wtb\_tbfile.py) [text] \\
 \end{optiontable}

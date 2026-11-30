@@ -55,6 +55,8 @@ import itertools
 import sys
 from pathlib import Path
 
+import struct
+import os
 import numpy as np
 
 ORBITAL_NAME = {(0, 0): "s",
@@ -690,6 +692,80 @@ def formfactor_file(path, atoms, sites, cells, kind, mesh, ecut, spacing, yes):
 
 
 # ------------------------------------------------------------------ output
+# ------------------------------------------------------------------ tight-binding file: text or binary (--format)
+# The binary layout WTBTB001 of wtb_tbfile.py (BinaryWriter copied verbatim from it, as in siesta2wtb.py; if the
+# layout changes there, change it here too): the same H(R), S(R) as the text file, in single precision and only the
+# non-zero elements; wtb.x reads it with PARAMS_FORMAT= "binary" (the text file with PARAMS_FORMAT= "text").
+TB_MAGIC = b'WTBTB001'
+TB_VERSION = 1
+
+
+def _systype(text):
+    return text.strip()[:4].ljust(4).encode('ascii')
+
+
+class BinaryWriter(object):
+    """f = BinaryWriter(fname, systype, scissor, fermi, lattice, rvec, nbasis); f.add(i, j, reH, imH, S) per lattice
+    vector in the order of rvec (1-based index arrays and the values of the stored elements); f.close()"""
+
+    def __init__(self, fname, systype, scissor, fermi, lattice, rvec, nbasis):
+        rvec = np.asarray(rvec, dtype=np.float64).reshape(-1, 3)
+        self.nvec, self.nbasis, self.added, self.stored = len(rvec), int(nbasis), 0, 0
+        self.f = open(fname, 'wb')
+        self.f.write(TB_MAGIC + struct.pack('<iiiff', TB_VERSION, self.nbasis, self.nvec, scissor, fermi) + _systype(systype))
+        self.f.write(np.asarray(lattice, dtype='<f4').reshape(3, 3).tobytes())
+        self.f.write(np.ascontiguousarray(rvec.T, dtype='<f4').tobytes())
+
+    def add(self, i, j, reH, imH, S):
+        n = len(i)
+        self.f.write(struct.pack('<q', n))
+        self.f.write(np.asarray(i, dtype='<i4').tobytes())
+        self.f.write(np.asarray(j, dtype='<i4').tobytes())
+        for a in (reH, imH, S):
+            self.f.write(np.asarray(a, dtype='<f4').tobytes())
+        self.added += 1
+        self.stored += n
+
+    def add_block(self, reH, imH, S):
+        """one lattice vector as dense (N, N) arrays [row, column]: the elements where any of the three is non-zero"""
+        reH, imH, S = (np.asarray(a, dtype=np.float32) for a in (reH, imH, S))
+        col, row = np.nonzero(((reH != 0) | (imH != 0) | (S != 0)).T)         # sorted by column, then row
+        self.add(row + 1, col + 1, reH[row, col], imH[row, col], S[row, col])
+
+    def close(self):
+        self.f.close()
+        if self.added != self.nvec:
+            raise RuntimeError('%d lattice vectors written, the header says %d' % (self.added, self.nvec))
+
+
+def write_tb_binary(path, kind, lat, images, scissor=0.0, fermi=0.0):
+    """the binary tight-binding file from images [(Cartesian translation (A), H (N, N) [row, column] eV, S (N, N))];
+    returns a short description for the log"""
+    images = list(images)
+    nb = np.asarray(images[0][1]).shape[0]
+    w = BinaryWriter(str(path), kind, float(scissor), float(fermi), lat, [t for t, _, _ in images], nb)
+    for _, H, S in images:
+        H = np.asarray(H)
+        w.add_block(H.real, H.imag if np.iscomplexobj(H) else np.zeros_like(H, dtype=float), np.real(S))
+    w.close()
+    return "binary, {} of {} elements stored, {:.1f} MB".format(w.stored, len(images) * nb * nb,
+                                                                 os.path.getsize(str(path)) / 1e6)
+
+
+def tb_name(path, fmt):
+    """the name of the tight-binding file: the text name, or the same with .bin for the binary layout"""
+    if fmt != "binary":
+        return path
+    p = str(path)
+    stem = p[:p.rfind(".")] if "." in os.path.basename(p) else p
+    return type(path)(stem + ".bin") if not isinstance(path, str) else stem + ".bin"
+
+
+FORMAT_HELP = ("layout of the tight-binding file: text (PARAMS_FORMAT= \"text\" in wtb.x) or binary WTBTB001, the same "
+               "name with .bin (sparse, single precision; PARAMS_FORMAT= \"binary\"; the layout of siesta2wtb.py and "
+               "wtb_tbfile.py) [text]")
+
+
 def write_tb(path, kind, cell, cells):
     """the layout of siesta2wtb.py --format text: the row index runs fastest,
     as hamiltonian_nort_input_read of wtb.x reads it (it skips the i j columns)"""
@@ -708,6 +784,16 @@ def write_tb(path, kind, cell, cells):
                     f.write(f"{pre}{i + 1}   {j + 1}   {h.real:.12e}   {h.imag:.12e}   {S[i, j]:.12e}\n")
 
 
+
+def write_tb_file(path, kind, lat, cells, fmt="text"):
+    """the tight-binding file in the layout fmt (text: write_tb; binary: write_tb_binary); returns (path, layout)"""
+    path = tb_name(path, fmt)
+    if fmt == "binary":
+        lat = np.asarray(lat, float)
+        return path, write_tb_binary(path, kind, lat, [(np.array(R) @ lat, H, S) for R, (H, S) in cells.items()])
+    write_tb(path, kind, lat, cells)
+    return path, "text"
+
 def write_basis(path, labels, spins):
     with open(path, "w") as f:
         f.write("#bindex aspecie ax ay az l m spin orbital\n")
@@ -720,7 +806,7 @@ def write_basis(path, labels, spins):
 
 
 def export(calc, outdir=".", name="gpaw", efermi=None, alias_tol=1e-6, rmatrix=False, formfactor=None,
-           ff_ecut=100.0, ff_spacing=0.15, yes=False, paw_correction=False, soc=False):
+           ff_ecut=100.0, ff_spacing=0.15, yes=False, paw_correction=False, soc=False, fmt="text"):
     """Writes the files for a converged LCAO calculation (see the module docstring); returns
     {R: (H(R) - E_F S(R) in eV, S(R))}"""
     from gpaw.mpi import world
@@ -741,9 +827,9 @@ def export(calc, outdir=".", name="gpaw", efermi=None, alias_tol=1e-6, rmatrix=F
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     tb = out / f"{name}-{kind}.dat"
-    write_tb(tb, kind, cell, cells)
+    tb, _layout = write_tb_file(tb, kind, cell, cells, fmt)
     write_basis(out / f"basis_set-{kind}", labels, (0,) if kind == "NP" else (1, -1))
-    print(f"written: {tb} (PARAMS_FILE, DFT= S), {out / f'basis_set-{kind}'}")
+    print(f"written: {tb} (PARAMS_FILE, DFT= S; {_layout}), {out / f'basis_set-{kind}'}")
     if rmatrix or formfactor is not None:
         atoms = calc.get_atoms()
         sites = [Species(setup.basis) for setup in calc.setups]
@@ -796,13 +882,14 @@ def main():
                     help="add GPAW's spin-orbit coupling (the PAW-sphere term of gpaw.spinorbit, on the LCAO basis "
                          "through the projections) to the scalar H of a spin-unpolarized run and write a SOC file "
                          "(2n x 2n, spin up block first) [off]")
+    ap.add_argument("--format", choices=("text", "binary"), default="text", help=FORMAT_HELP)
     a = ap.parse_args()
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ")
     from gpaw import GPAW
     calc = GPAW(a.gpw, txt=None)
     export(calc, a.outdir, a.name, a.efermi, rmatrix=a.rmatrix, formfactor=a.mesh if a.formfactor else None,
-           ff_ecut=a.ff_ecut, ff_spacing=a.ff_spacing, yes=a.yes, paw_correction=a.paw_correction, soc=a.soc)
+           ff_ecut=a.ff_ecut, ff_spacing=a.ff_spacing, yes=a.yes, paw_correction=a.paw_correction, soc=a.soc, fmt=a.format)
 
 
 if __name__ == "__main__":

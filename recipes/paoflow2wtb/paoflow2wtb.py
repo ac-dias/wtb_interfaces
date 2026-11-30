@@ -68,6 +68,7 @@ import argparse
 import os
 import sys
 
+import struct
 import numpy as np
 
 BOHR_A = 0.529177210903
@@ -145,6 +146,80 @@ def write_rdat(path, tau, header):
                 x = tau[m] if m == n else (0.0, 0.0, 0.0)
                 f.write("{:5d}{:5d}{:5d}{:5d}{:5d}".format(0, 0, 0, m + 1, n + 1) +
                         "".join("{:16.10f}{:16.10f}".format(v, 0.0) for v in x) + "\n")
+
+
+# ------------------------------------------------------------------ tight-binding file: text or binary (--format)
+# The binary layout WTBTB001 of wtb_tbfile.py (BinaryWriter copied verbatim from it, as in siesta2wtb.py; if the
+# layout changes there, change it here too): the same H(R), S(R) as the text file, in single precision and only the
+# non-zero elements; wtb.x reads it with PARAMS_FORMAT= "binary" (the text file with PARAMS_FORMAT= "text").
+TB_MAGIC = b'WTBTB001'
+TB_VERSION = 1
+
+
+def _systype(text):
+    return text.strip()[:4].ljust(4).encode('ascii')
+
+
+class BinaryWriter(object):
+    """f = BinaryWriter(fname, systype, scissor, fermi, lattice, rvec, nbasis); f.add(i, j, reH, imH, S) per lattice
+    vector in the order of rvec (1-based index arrays and the values of the stored elements); f.close()"""
+
+    def __init__(self, fname, systype, scissor, fermi, lattice, rvec, nbasis):
+        rvec = np.asarray(rvec, dtype=np.float64).reshape(-1, 3)
+        self.nvec, self.nbasis, self.added, self.stored = len(rvec), int(nbasis), 0, 0
+        self.f = open(fname, 'wb')
+        self.f.write(TB_MAGIC + struct.pack('<iiiff', TB_VERSION, self.nbasis, self.nvec, scissor, fermi) + _systype(systype))
+        self.f.write(np.asarray(lattice, dtype='<f4').reshape(3, 3).tobytes())
+        self.f.write(np.ascontiguousarray(rvec.T, dtype='<f4').tobytes())
+
+    def add(self, i, j, reH, imH, S):
+        n = len(i)
+        self.f.write(struct.pack('<q', n))
+        self.f.write(np.asarray(i, dtype='<i4').tobytes())
+        self.f.write(np.asarray(j, dtype='<i4').tobytes())
+        for a in (reH, imH, S):
+            self.f.write(np.asarray(a, dtype='<f4').tobytes())
+        self.added += 1
+        self.stored += n
+
+    def add_block(self, reH, imH, S):
+        """one lattice vector as dense (N, N) arrays [row, column]: the elements where any of the three is non-zero"""
+        reH, imH, S = (np.asarray(a, dtype=np.float32) for a in (reH, imH, S))
+        col, row = np.nonzero(((reH != 0) | (imH != 0) | (S != 0)).T)         # sorted by column, then row
+        self.add(row + 1, col + 1, reH[row, col], imH[row, col], S[row, col])
+
+    def close(self):
+        self.f.close()
+        if self.added != self.nvec:
+            raise RuntimeError('%d lattice vectors written, the header says %d' % (self.added, self.nvec))
+
+
+def write_tb_binary(path, kind, lat, images, scissor=0.0, fermi=0.0):
+    """the binary tight-binding file from images [(Cartesian translation (A), H (N, N) [row, column] eV, S (N, N))];
+    returns a short description for the log"""
+    images = list(images)
+    nb = np.asarray(images[0][1]).shape[0]
+    w = BinaryWriter(str(path), kind, float(scissor), float(fermi), lat, [t for t, _, _ in images], nb)
+    for _, H, S in images:
+        H = np.asarray(H)
+        w.add_block(H.real, H.imag if np.iscomplexobj(H) else np.zeros_like(H, dtype=float), np.real(S))
+    w.close()
+    return "binary, {} of {} elements stored, {:.1f} MB".format(w.stored, len(images) * nb * nb,
+                                                                 os.path.getsize(str(path)) / 1e6)
+
+
+def tb_name(path, fmt):
+    """the name of the tight-binding file: the text name, or the same with .bin for the binary layout"""
+    if fmt != "binary":
+        return path
+    p = str(path)
+    stem = p[:p.rfind(".")] if "." in os.path.basename(p) else p
+    return type(path)(stem + ".bin") if not isinstance(path, str) else stem + ".bin"
+
+
+FORMAT_HELP = ("layout of the tight-binding file: text (PARAMS_FORMAT= \"text\" in wtb.x) or binary WTBTB001, the same "
+               "name with .bin (sparse, single precision; PARAMS_FORMAT= \"binary\"; the layout of siesta2wtb.py and "
+               "wtb_tbfile.py) [text]")
 
 
 def write_tbnp(path, R, HR, lat, efermi):
@@ -674,7 +749,13 @@ def convert(pf, a, kdft):
             "minimal images").format(pver, a.configuration, attr["pthr"], eta, *nk)
     write_w90(a.seedname + "-NP.dat", R, HR, lat, ef, head)
     write_rdat(a.seedname + "_r.dat", tau, head)
-    write_tbnp("tb-NP.dat", R, HR, lat, ef)
+    tbname = tb_name("tb-NP.dat", a.format)
+    if a.format == "binary":
+        eye = np.eye(HR.shape[1])
+        write_tb_binary(tbname, "NP", lat, [(r @ lat, h, eye if not np.any(r) else 0 * eye) for r, h in zip(R, HR)],
+                        fermi=ef)
+    else:
+        write_tbnp(tbname, R, HR, lat, ef)
     write_basis_set("basis_set-NP", orbs)
     lines = [head, "save directory: {}".format(os.path.abspath(a.savedir)),
              "orbitals {}, lattice vectors {}, pairs split between images {}".format(
@@ -689,8 +770,8 @@ def convert(pf, a, kdft):
         i + 1, o["species"], o["label"], o["l"], o["m"], *o["tau"]) for i, o in enumerate(orbs)]
     open(a.seedname + "-info.txt", "w").write("\n".join(lines) + "\n")
     print("\n".join(lines[:7]))
-    print("wrote {0}-NP.dat {0}_r.dat (DFT= \"W\"), tb-NP.dat basis_set-NP (DFT= \"S\"), "
-          "{0}-info.txt".format(a.seedname))
+    print("wrote {0}-NP.dat {0}_r.dat (DFT= \"W\"), {1} basis_set-NP (DFT= \"S\"), "
+          "{0}-info.txt".format(a.seedname, tbname))
 
 
 def main():
@@ -725,6 +806,7 @@ def main():
                     help="--formfactor: norm left outside the radius of each Loewdin orbital [1e-3] (the box-state bases: "
                          "1e-1 for standard, 3e-2 for extended, see README)")
     ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
+    ap.add_argument("--format", choices=("text", "binary"), default="text", help="DFT= S file tb-NP: " + FORMAT_HELP)
     a = ap.parse_args()
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")

@@ -107,6 +107,7 @@ All the options of the converter, as printed by its `--help` (the converter is t
 | `--ff-mesh` | NGX NGY NGZ | --formfactor: the k-point mesh of the BSE (required; --mesh is the ECPso mesh) |
 | `--ff-ecut` | FF_ECUT | --formfactor: exchange term up to hbar^2 G^2/2m &lt;= this, eV (periodic directions only) [100] |
 | `--yes` | — | --formfactor: write the file even when it exceeds 1 GB |
+| `--format` | text\|binary | layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
 
 `crystal2wtb.py` (model without SOC):
 
@@ -124,6 +125,7 @@ All the options of the converter, as printed by its `--help` (the converter is t
 | `--ff-ecut` | FF_ECUT | --formfactor: exchange term up to hbar^2 G^2/2m &lt;= this, eV (periodic directions only) [100] |
 | `--yes` | — | --formfactor: write the file even when it exceeds 1 GB |
 | `--output`, `-o` | OUTPUT | Output tight-binding file; basis_set-NP/SP is written in the same folder [crystal_tb.ham] |
+| `--format` | text\|binary | layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
 
 ## Reference
 

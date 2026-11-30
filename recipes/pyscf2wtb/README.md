@@ -79,6 +79,7 @@ The command-line form reads a chkfile (`python3 pyscf2wtb.py run.chk --xc pbe ..
 | `--ff-spacing` | FF_SPACING | --formfactor --ff-method grid: grid spacing, A [0.2] |
 | `--ff-method` | analytic\|grid | --formfactor: analytic Fourier transform of Gaussian pairs (exact, fast) or the real-space grid of the other interfaces [analytic] |
 | `--yes` | — | --formfactor: write the file even when it exceeds 1 GB |
+| `--format` | text\|binary | layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
 
 ## Reference
 

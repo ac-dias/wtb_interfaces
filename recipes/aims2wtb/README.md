@@ -133,6 +133,7 @@ This recipe uses `--kpoints`, `--wtb`, `--nk`, `--shift` and `--directory`; `--r
 | `--imag-threshold` | IMAG_THRESHOLD | --wtb: set to zero the imaginary parts smaller than this, e.g. 1e-10 [keep all] |
 | `--symmetrize` | — | --wtb: symmetrize the matrices between R and -R [off] |
 | `--polarization` | np\|sp | --wtb: np (spin unpolarized) or sp (spin polarized: up and down blocks on the diagonal) [np] |
+| `--format` | text\|binary | --wtb/--realspace: layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
 
 ## Reference
 

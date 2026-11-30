@@ -85,6 +85,7 @@ All the options of the converter, as printed by its `--help` (the converter is t
 | `--ff-spacing` | FF_SPACING | --formfactor: real-space grid spacing, A [0.2: the Gaussians are smooth; F(R;0) = S to ~1e-5 for MoS2/DZVP-MOLOPT-SR] |
 | `--basis-file` | FILE | --rmatrix/--formfactor: CP2K basis file(s) [BASIS_SET_FILE_NAME of the log, next to it or in $CP2K_DATA_DIR] |
 | `--yes` | — | --formfactor: write the file even when it exceeds 1 GB |
+| `--format` | text\|binary | layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
 
 ## Reference
 

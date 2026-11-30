@@ -13,4 +13,5 @@
 \texttt{-{}-mesh} & \texttt{NGX NGY NGZ} & -{}-formfactor: the k-point mesh of the BSE (required) \\
 \texttt{-{}-ff-ecut} & \texttt{FF\_ECUT} & -{}-formfactor: exchange term up to hbar\textasciicircum{}2 G\textasciicircum{}2/2m \textless{}= this, eV [100] \\
 \texttt{-{}-yes} & --- & -{}-formfactor: write the file even when it exceeds 1 GB \\
+\texttt{-{}-format} & \texttt{text\textbar{}binary} & layout of the tight-binding file: text (PARAMS\_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS\_FORMAT= "binary"; the layout of siesta2wtb.py and wtb\_tbfile.py) [text] \\
 \end{optiontable}

@@ -1173,8 +1173,8 @@ OUTPUT= "./out/"
 CALC_DATA= "./out/"
 BANDS= T
 \end{filetext}
-(\code{DFT= W} for the Wannier90 and PAOFLOW-W models; \code{PARAMS\_FORMAT= "binary"} for the binary file of
-\file{siesta2wtb.py}). The k path lists the segments as \emph{pairs} of points (start and end), so $\Gamma$--M--K--$\Gamma$ is
+(\code{DFT= W} for the Wannier90 and PAOFLOW-W models; \code{PARAMS\_FORMAT= "binary"} for a binary file:
+\file{siesta2wtb.py} by default, the other \code{DFT= S} interfaces with \code{-{}-format binary}). The k path lists the segments as \emph{pairs} of points (start and end), so $\Gamma$--M--K--$\Gamma$ is
 6 lines after the number of lines and the points per segment:
 \begin{filetext}
 6
@@ -1389,7 +1389,10 @@ the spin-flip blocks is zero.
 
 \subsection{The model, \code{DFT= S}, binary layout \code{WTBTB001}}
 
-Written by \file{siesta2wtb.py} (default) and read with \code{PARAMS\_FORMAT= "binary"}: the same numbers in single precision,
+Written by \file{siesta2wtb.py} (default) and by every other \code{DFT= S} interface with \code{-{}-format binary} (the
+name of the text file with \file{.bin}; their default is text), and read with \code{PARAMS\_FORMAT= "binary"} (WanTiBEXOS,
+branch \code{mpi-dev}; without \code{PARAMS\_FORMAT} it detects the layout); \file{source/wtb\_tbfile.py} converts between the
+layouts (\code{info}, \code{convert}). \code{DFT= W} has no binary layout. The same numbers in single precision,
 only the non-zero elements (20 bytes each instead of $\sim130$ of text, and no parsing). Little endian, Fortran stream access:
 \begin{center}
 \footnotesize

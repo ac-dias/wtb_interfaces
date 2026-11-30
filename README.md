@@ -29,7 +29,6 @@ the spin-orbit terms, the position matrix, the form factors, the recipes and the
 - [Usage](#usage)
 - [Recipes and patches](#recipes-and-patches)
 - [Conventions](#conventions)
-- [Credits](#credits)
 
 ## What the converters write
 
@@ -43,6 +42,12 @@ the spin-orbit terms, the position matrix, the form factors, the recipes and the
 `TYPE` is `NP` (spin unpolarized), `SP` (spin polarized: up and down blocks) or `SOC` (spinors: 2n × 2n, spin
 up block then spin down, except Wannier90 models, which keep Wannier90's order). All energies are in eV and all
 lengths in Å; the energy zero written in the files is the Fermi level (midgap for insulators) unless stated.
+
+**Text or binary.** Every `DFT= S` converter writes the model as text by default and, with `--format binary`, in the
+binary `WTBTB001` layout (the same name with `.bin`: single precision, only the non-zero elements, much smaller and
+read without parsing; `PARAMS_FORMAT= "binary"` in WanTiBEXOS, branch `mpi-dev`). `siesta2wtb.py` writes the binary
+file by default. [`source/wtb_tbfile.py`](source/wtb_tbfile.py) converts between the two (`info`, `convert`). `DFT= W`
+models (Wannier90, PAOFLOW-W) are text only: WanTiBEXOS has no binary layout for them.
 
 ## Interfaces at a glance
 
