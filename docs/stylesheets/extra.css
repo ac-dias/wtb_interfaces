@@ -1,0 +1,11 @@
+/* wider content area for the tables of the manual */
+.md-grid { max-width: 1440px; }
+/* tables: smaller font, horizontal scroll instead of clipping */
+.md-typeset table:not([class]) { font-size: 0.68rem; }
+.md-typeset table:not([class]) code { white-space: nowrap; }
+.md-typeset table:not([class]) td, .md-typeset table:not([class]) th { padding: 0.5em 0.8em; }
+/* long display equations scroll horizontally */
+.md-typeset div.arithmatex { overflow-x: auto; overflow-y: hidden; }
+/* home page logo */
+.wtb-hero { text-align: center; margin: 0.5rem 0 1.5rem; }
+.wtb-hero img { max-width: 520px; width: 70%; }

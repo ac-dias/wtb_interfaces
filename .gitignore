@@ -12,3 +12,6 @@ docs/manual/*.log
 docs/manual/*.toc
 docs/manual/*.out
 docs/manual/*.synctex.gz
+
+# MkDocs build output (the site is built by .github/workflows/docs.yml)
+/site/

@@ -16,7 +16,8 @@ Bethe-Salpeter (BSE) calculations of WanTiBEXOS.
 
 Each converter is a single Python script in [`source/`](source/), runnable on its own (`--help` lists every
 option). [`wtb_interfaces.py`](wtb_interfaces.py) is an interactive menu that asks for the parameters and calls
-them. [`recipes/`](recipes/) has one worked example per interface, all on the MoS₂ monolayer. The user manual,
+them. [`recipes/`](recipes/) has one worked example per interface, all on the MoS₂ monolayer. The documentation,
+on the web at **<https://ac-dias.github.io/wtb_interfaces/>** and as a PDF manual,
 [`docs/manual/wtb_interfaces_manual.pdf`](docs/manual/wtb_interfaces_manual.pdf), explains every interface and option,
 the spin-orbit terms, the position matrix, the form factors, the recipes and the output files.
 
