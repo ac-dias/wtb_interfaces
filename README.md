@@ -6,6 +6,11 @@
   <b>From electronic-structure codes to WanTiBEXOS tight-binding models</b>
 </p>
 
+<p align="center">
+  📖 <b>Documentation: <a href="https://ac-dias.github.io/wtb_interfaces/">ac-dias.github.io/wtb_interfaces</a></b>
+  &nbsp;·&nbsp; <a href="docs/manual/wtb_interfaces_manual.pdf">PDF manual</a>
+</p>
+
 ---
 
 **wtb_interfaces** (WanTiBEXOS Tools) is a set of converters that turn the output of electronic-structure
