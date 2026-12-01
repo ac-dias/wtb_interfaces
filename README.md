@@ -13,7 +13,7 @@
 
 ---
 
-**wtb_interfaces** (WanTiBEXOS Tools) is a set of converters that turn the output of electronic-structure
+**wtb_interfaces** (WanTiBEXOS Interfaces) is a set of converters that turn the output of electronic-structure
 codes (and of phonopy) into the tight-binding input files of [WanTiBEXOS](https://github.com/ac-dias/wantibexos):
 the Hamiltonian H(R) and, for non-orthogonal bases, the overlap S(R) of every lattice vector R, a description
 of the basis and, where the code allows it, the position matrix and the form factors used by the
