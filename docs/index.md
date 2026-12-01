@@ -1,7 +1,7 @@
-# WanTiBEXOS Tools
+# WanTiBEXOS Interfaces
 
 <div class="wtb-hero" markdown>
-![WanTiBEXOS Tools](logo_grafeno.png)
+![WanTiBEXOS Interfaces](logo_grafeno.png)
 </div>
 
 **Interfaces from electronic-structure codes to WanTiBEXOS tight-binding models.**
@@ -17,7 +17,7 @@ Quantum ESPRESSO + PAOFLOW · Wannier90 · phonopy
 
 **WanTiBEXOS** computes band structures, optical properties and excitons (Bethe–Salpeter equation, BSE) from a tight-binding model: the Hamiltonian matrix elements $H_{ij}(\mathbf{R})=\langle i,\mathbf 0|\hat H|j,\mathbf{R}\rangle$ between the basis functions $i$ of the home cell and $j$ of the cell at the lattice vector $\mathbf{R}$ and, when the basis is not orthogonal, the overlap $S_{ij}(\mathbf{R})=\langle i,\mathbf 0|j,\mathbf{R}\rangle$.
 
-**WanTiBEXOS Tools** (`wtb_interfaces`) is the set of converters that write those models from the output of 14 electronic-structure codes (and of phonopy). Each converter is a single Python script in `source/`, runnable on its own, and writes
+**WanTiBEXOS Interfaces** (`wtb_interfaces`) is the set of converters that write those models from the output of 14 electronic-structure codes (and of phonopy). Each converter is a single Python script in `source/`, runnable on its own, and writes
 
 -   the tight-binding model ($H(\mathbf{R})$ and $S(\mathbf{R})$, or $H(\mathbf{R})$ of an orthogonal basis),
 

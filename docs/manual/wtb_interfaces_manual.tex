@@ -1,4 +1,4 @@
-% WanTiBEXOS Tools (wtb_interfaces): user manual
+% WanTiBEXOS Interfaces (wtb_interfaces): user manual
 % Build:  tectonic wtb_interfaces_manual.tex      (or: pdflatex twice)
 % The option tables in options/ are generated from the argparse parsers of the converters:
 %         python3 make_options.py
@@ -76,7 +76,7 @@
   \vspace*{1.5cm}
   \includegraphics[width=0.72\textwidth]{../logo_grafeno.png}\par
   \vspace{1.6cm}
-  {\Huge\bfseries\color{wtbblue} WanTiBEXOS Tools\par}
+  {\Huge\bfseries\color{wtbblue} WanTiBEXOS Interfaces\par}
   \vspace{0.4cm}
   {\LARGE Interfaces from electronic-structure codes\\[0.2em] to WanTiBEXOS tight-binding models\par}
   \vspace{1.2cm}
@@ -103,7 +103,7 @@ a tight-binding model: the Hamiltonian matrix elements $H_{ij}(\bR)=\bra{i,\math
 the basis functions $i$ of the home cell and $j$ of the cell at the lattice vector $\bR$ and, when the basis is
 not orthogonal, the overlap $S_{ij}(\bR)=\langle i,\mathbf 0|j,\bR\rangle$.
 
-\textbf{WanTiBEXOS Tools} (\code{wtb\_interfaces}) is the set of converters that write those models from the
+\textbf{WanTiBEXOS Interfaces} (\code{wtb\_interfaces}) is the set of converters that write those models from the
 output of 14 electronic-structure codes (and of phonopy). Each converter is a single Python script in
 \file{source/}, runnable on its own, and writes
 \begin{itemize}
