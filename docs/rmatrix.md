@@ -35,7 +35,7 @@ Analytic
 
 Wannier90
 
-: : `seedname_r.dat` written by Wannier90 itself (`write_rmn`).
+: `seedname_r.dat` written by Wannier90 itself (`write_rmn`).
 
 Orbital centres
 
@@ -48,4 +48,4 @@ Mulliken approximation
 
 Not available
 
-: : phonopy.
+: phonopy.

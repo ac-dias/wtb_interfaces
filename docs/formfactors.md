@@ -40,4 +40,4 @@ Analytic Fourier transform
 
 Not available
 
-: : phonopy.
+: phonopy.
