@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-WANTIBEXOS TOOLS | INTERFACE MANAGER
+WANTIBEXOS INTERFACES | INTERFACE MANAGER
 An interactive wrapper to run various conversion scripts to Wantibexos format.
 All target scripts are located in the 'source/' directory relative to this script.
 """

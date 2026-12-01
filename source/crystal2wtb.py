@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-WANTIBEXOS TOOLS | MODULE: crystal2wtb
+WANTIBEXOS INTERFACES | MODULE: crystal2wtb
 Converts CRYSTAL output files into real-space H(R) Hamiltonians
 for tight-binding models in Wantibexos format.
 """
@@ -24,7 +24,7 @@ BOHR = 0.529177210903
 def print_header():
     print(fr"""
 ====================================================================
-      WANTIBEXOS TOOLS  |  MODULE: crystal2wtb
+      WANTIBEXOS INTERFACES  |  MODULE: crystal2wtb
 --------------------------------------------------------------------
    ↪ Version     : {__version__}
    ↪ Purpose     : Convert CRYSTAL outputs into real-space H(R)

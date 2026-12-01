@@ -1,4 +1,4 @@
-# WanTiBEXOS Tools (wtb_interfaces): Python >= 3.8
+# WanTiBEXOS Interfaces (wtb_interfaces): Python >= 3.8
 #   pip install -r requirements.txt
 # Minimum versions are the ones tested (conda env, Python 3.11).
 

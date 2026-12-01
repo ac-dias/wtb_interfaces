@@ -86,7 +86,7 @@ python3 source/wannier2wtb.py mos2 --efermi -1.2
 
 ## The interactive menu
 
-`wtb_interfaces.py` (“WANTIBEXOS TOOLS $|$ INTERFACE MANAGER”) asks for the parameters of an interface, builds the command line and runs it:
+`wtb_interfaces.py` (“WANTIBEXOS INTERFACES $|$ INTERFACE MANAGER”) asks for the parameters of an interface, builds the command line and runs it:
 
 ```bash
 python3 wtb_interfaces.py

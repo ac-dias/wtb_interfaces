@@ -16,7 +16,7 @@ import sys
 def print_header():
     print(fr"""
 ====================================================================
-      WANTIBEXOS TOOLS  |  MODULE: fhi2wtb
+      WANTIBEXOS INTERFACES  |  MODULE: fhi2wtb
 --------------------------------------------------------------------
    ↪ Version     : {__version__}
    ↪ Purpose     : Convert FHI-aims outputs into real-space H(R)

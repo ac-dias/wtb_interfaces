@@ -22,7 +22,7 @@ __version__ = "1.3.0"
 def print_header():
     print(fr"""
 ====================================================================
-      WANTIBEXOS TOOLS  |  MODULE: dftb2wtb
+      WANTIBEXOS INTERFACES  |  MODULE: dftb2wtb
 --------------------------------------------------------------------
    ↪ Version     : {__version__}
    ↪ Purpose     : Convert DFTB+ outputs into real-space H(R)

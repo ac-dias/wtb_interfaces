@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh: installs WanTiBEXOS Tools (wtb_interfaces) into a conda environment of its own.
+# install.sh: installs WanTiBEXOS Interfaces (wtb_interfaces) into a conda environment of its own.
 #
 #   ./install.sh                      # environment "wtb_interfaces" in the default conda envs folder
 #   ./install.sh -p /opt/wtb_env      # environment at a given prefix
@@ -252,16 +252,16 @@ if [ "$MODULE" = auto ] && have_modules; then
     TMPMOD="$(mktemp)"
     cat > "$TMPMOD" <<EOF
 #%Module1.0
-## wtb_interfaces $VERSION (WanTiBEXOS Tools), written by install.sh
+## wtb_interfaces $VERSION (WanTiBEXOS Interfaces), written by install.sh
 
 proc ModulesHelp { } {
-   puts stderr "WanTiBEXOS Tools $VERSION: converters from electronic-structure codes to WanTiBEXOS."
+   puts stderr "WanTiBEXOS Interfaces $VERSION: converters from electronic-structure codes to WanTiBEXOS."
    puts stderr "Commands: wtb-interfaces (menu), aims2wtb, crystal2wtb, siesta2wtb, openmx2wtb, ... (--help on each),"
    puts stderr "          wtb-python (the Python of the environment, with pyscf2wtb/gpaw2wtb importable)."
    puts stderr "Manual: $SHARE/doc/wtb_interfaces_manual.pdf"
 }
 
-module-whatis "WanTiBEXOS Tools $VERSION: interfaces from electronic-structure codes to WanTiBEXOS"
+module-whatis "WanTiBEXOS Interfaces $VERSION: interfaces from electronic-structure codes to WanTiBEXOS"
 
 # only the commands enter the PATH (not the Python or the MPI of the environment)
 set root "$SHARE"
@@ -318,7 +318,7 @@ fi
 
 cat <<EOF
 
-WanTiBEXOS Tools $VERSION installed in $PREFIX
+WanTiBEXOS Interfaces $VERSION installed in $PREFIX
   menu:      wtb-interfaces
   commands:  ${COMMANDS[*]}
   manual:    $SHARE/doc/wtb_interfaces_manual.pdf
