@@ -222,9 +222,12 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
   spinor models (`spinors = true`) are written as `SOC`. Wannier90's `seedname_r.dat` is the position matrix.
 - **Spin polarized (`--down`):** Wannier90 treats the two spin channels in two runs (`spin_component = 'up'`/`'down'`
   in pw2wannier90); `wannier2wtb.py seed_up --down seed_dn` writes one `SP` file with the two `hr.dat` (the layout
-  `wtb.x` reads for `DFT= W`), `basis_set-SP` and the block-diagonal position matrix.
+  `wtb.x` reads for `DFT= W`), `basis_set-SP`, the block-diagonal position matrix and, with `--formfactor`,
+  `PREFIX-SP_ff.bin` (each channel's form factors on its own spin block; the `.win` of the down run needs
+  `spin = down` so that Wannier90 plots it from `UNKnnnnn.2`). Use the same projections and `num_wann` in both runs
+  (the interface warns otherwise). Step by step: the Wannier90 page of the documentation.
 - **Limitations:** `use_ws_distance` corrections are not applied; the form factors need the plotted (real) Wannier
-  functions (NP models).
+  functions (NP and SP models, not spinors).
 
 ### phonopy — `phonopy2wtb.py`
 

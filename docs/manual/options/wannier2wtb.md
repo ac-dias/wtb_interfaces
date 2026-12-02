@@ -6,7 +6,7 @@
 | `--down` | `SEEDNAME_DN` | spin-polarized model: the seedname of the spin-down run (seedname is then the spin-up run); writes PREFIX-SP.dat with the two hr.dat, basis_set-SP and, with both _r.dat, PREFIX-SP_r.dat |
 | `-o, --output` | `PREFIX` | `--down`: prefix of the SP files [the common part of the two seednames] |
 | `--efermi` | `EFERMI` | Fermi level in eV written in the header of the file [0.0] |
-| `--formfactor` | — | also write seedname_ff.bin, the form factors of the Wannier functions (NP/SOC models) |
+| `--formfactor` | — | also write seedname_ff.bin (PREFIX-SP_ff.bin with `--down`), the form factors of the Wannier functions, from their plots (seedname_00001.xsf, ...) and seedname_r.dat |
 | `--mesh` | `NGX NGY NGZ` | `--formfactor`: the k-point mesh of the BSE (required) |
 | `--ff-ecut` | `FF_ECUT` | `--formfactor`: exchange term up to hbar^2 G^2/2m &lt;= this, eV [100] |
 | `--ff-radius` | `FF_RADIUS` | `--formfactor`: each Wannier function is cut at this many sqrt(spread) from its centre [5.0] |

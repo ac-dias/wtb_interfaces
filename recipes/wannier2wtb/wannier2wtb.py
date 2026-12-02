@@ -6,6 +6,7 @@ wannier2wtb.py: a Wannier90 model as WanTiBEXOS input (DFT= "W").
                            [--formfactor --mesh NGX NGY NGZ [--ff-ecut 100]
                             [--ff-radius 5.0] [--yes]]
     python3 wannier2wtb.py seed_up --down seed_dn [--efermi E] [-o PREFIX]     (spin polarized)
+                           [--formfactor --mesh NGX NGY NGZ ...]
 
 Reads seedname.wout (the lattice vectors, the final centres and spreads) and
 seedname_hr.dat, and writes seedname-<TYPE>.dat: the header of the WanTiBEXOS
@@ -30,7 +31,12 @@ then the hr.dat of the down channel, the layout wtb.x reads for DFT= "W" SP
 joined in spin blocks). basis_set-SP lists the up functions (spin 1), then the
 down ones (spin -1); with both _r.dat files, PREFIX-SP_r.dat is the
 block-diagonal position matrix in the same order (BSE_CENTER_FILE). The two
-runs must share the lattice; --formfactor is for NP/SOC models only.
+runs must share the lattice. --formfactor writes PREFIX-SP_ff.bin for the
+nu + nd functions in that order: the form factors of each channel's own plots
+on the up-up and down-down blocks, zero between the spins. Wannier90 plots
+from UNKnnnnn.1 unless the .win says spin = down: the .win of the down run must
+have spin = down (checked), and both runs need the plot settings below on the
+same density grid.
 
 --formfactor also writes seedname_ff.bin, the form factors
 <m,0|exp(iQ.r)|n,R> of the Wannier functions (see compute below), for
@@ -553,12 +559,12 @@ def main_sp(a):
     """--down: the spin-polarized model from the up and the down runs"""
     up, dn = a.seedname, a.down
     prefix = a.output or common_prefix(os.path.basename(up), os.path.basename(dn))
-    lat_u, cen_u, _, _ = read_wout(up + ".wout")
-    lat_d, cen_d, _, _ = read_wout(dn + ".wout")
+    lat_u, cen_u, spr_u, nk_u = read_wout(up + ".wout")
+    lat_d, cen_d, spr_d, nk_d = read_wout(dn + ".wout")
     if np.abs(lat_u - lat_d).max() > 1e-5:
         raise SystemExit("{}.wout and {}.wout have different lattices".format(up, dn))
-    nu, _ = read_hr(up + "_hr.dat")
-    nd, _ = read_hr(dn + "_hr.dat")
+    nu, Rhr_u = read_hr(up + "_hr.dat")
+    nd, Rhr_d = read_hr(dn + "_hr.dat")
     for seed, nw, cen in ((up, nu, cen_u), (dn, nd, cen_d)):
         if nw != len(cen):
             raise SystemExit("{}.wout has {} functions, {}_hr.dat {}".format(seed, len(cen), seed, nw))
@@ -569,6 +575,24 @@ def main_sp(a):
                       "WanTiBEXOS does not apply them".format(seed))
         if model_type(seed)[0] == "SOC":
             raise SystemExit("{} is a spinor model: --down is for the two runs of a spin-polarized calculation".format(seed))
+    if a.formfactor:
+        # one file for the 2n = nu + nd functions, up then down (the order of PREFIX-SP.dat): F on the up-up and
+        # the down-down blocks, zero between the spins; R covers the pairs of both channels
+        check_spin_keyword(up, "up")
+        check_spin_keyword(dn, "down")
+        rad_u, rad_d = a.ff_radius * np.sqrt(spr_u), a.ff_radius * np.sqrt(spr_d)
+        per = [bool(np.any(Rhr_u[:, i]) or np.any(Rhr_d[:, i])) for i in range(3)]
+        Rs = {tuple(r) for c, rr in ((cen_u, rad_u), (cen_d, rad_d)) for r in lattice_vectors(lat_u, c, rr, per)}
+        R = np.array(sorted(Rs), dtype=int).reshape(-1, 3)
+        R = R[np.lexsort((R[:, 2], R[:, 1], R[:, 0], np.abs(R).sum(axis=1)))]
+        Qd, Qe = direct_q(lat_u, a.mesh), exchange_g(lat_u, a.ff_ecut)
+        ffname = "{}-SP_ff.bin".format(prefix)
+        confirm_size(ffname, nu + nd, len(R), len(Qd) + len(Qe), a.yes, len(Qd), len(Qe))
+    if nu != nd:
+        print("warning: the up run ({}) has {} Wannier functions and the down run ({}) {}. wtb.x reads such a model, "
+              "but the two spin channels then describe different orbitals (no one-to-one up/down pairs, e.g. for "
+              "the magnetic moment per orbital, spin flips or the comparison of the channels); consider redoing the "
+              "wannierization with the same projections and num_wann in both runs".format(up, nu, dn, nd))
     out = "{}-SP.dat".format(prefix)
     write_params(out, lat_u, a.efermi, [up + "_hr.dat", dn + "_hr.dat"], "SP")
     print("wrote {} (type SP: {} up functions from {}_hr.dat, then {} down from {}_hr.dat; DFT= \"W\", "
@@ -590,6 +614,25 @@ def main_sp(a):
         print("wrote {}-SP_r.dat (block-diagonal position matrix, {} R vectors; BSE_CENTER_FILE)".format(prefix, nR))
     else:
         print("no {0}_r.dat and {1}_r.dat (write_rmn = .true.): {2}-SP_r.dat not written".format(up, dn, prefix))
+    if not a.formfactor:
+        return 0
+
+    chu = channel_functions(up, lat_u, cen_u, rad_u, nk_u)
+    chd = channel_functions(dn, lat_u, cen_d, rad_d, nk_d, offset=nu)
+    grid = chu["grid"]
+    if np.any(chd["grid"].M != grid.M):
+        raise SystemExit("the plots of {} ({}x{}x{} per cell) and {} ({}x{}x{}) are on different grids".format(
+            up, *grid.M, dn, *chd["grid"].M))
+    wr = FFWriter(ffname, lat_u, np.vstack([cen_u, cen_d]), R, np.vstack([Qd, Qe]), len(Qd), a.mesh, a.ff_ecut)
+    for ch in (chu, chd):                  # each channel with itself only: the blocks between spins stay zero
+        compute(wr, grid, ch["groups"], R, [(Qd, 0), (Qe, len(Qd))])
+    wr.close()
+    dS = ff_overlap_check(ffname, Qd, R, [(0, nu), (nu, nu + nd)])
+    print("form factors: {} written (BSE_FF_FILE; {} up + {} down functions, the order of {}-SP.dat; grid "
+          "{}x{}x{} per cell)".format(ffname, nu, nd, prefix, *grid.M))
+    report_channel(up, chu)
+    report_channel(dn, chd)
+    print("  max |F(R;0) - delta| {:.1e} (up-up and down-down blocks; zero between the spins)".format(dS))
     return 0
 
 
@@ -684,21 +727,20 @@ def main():
                     help="--down: prefix of the SP files [the common part of the two seednames]")
     ap.add_argument("--efermi", type=float, default=0.0, help="Fermi level in eV written in the header of the file [0.0]")
     ap.add_argument("--formfactor", action="store_true",
-                    help="also write seedname_ff.bin, the form factors of the Wannier functions (NP/SOC models)")
+                    help="also write seedname_ff.bin (PREFIX-SP_ff.bin with --down), the form factors of the Wannier "
+                         "functions, from their plots (seedname_00001.xsf, ...) and seedname_r.dat")
     ap.add_argument("--mesh", type=int, nargs=3, default=None, metavar=("NGX", "NGY", "NGZ"),
                     help="--formfactor: the k-point mesh of the BSE (required)")
     ap.add_argument("--ff-ecut", type=float, default=100.0, help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV [100]")
     ap.add_argument("--ff-radius", type=float, default=5.0, help="--formfactor: each Wannier function is cut at this many sqrt(spread) from its centre [5.0]")
     ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
     a = ap.parse_args()
+    if a.formfactor and a.mesh is None:
+        ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")
     if a.down is not None:
-        if a.formfactor:
-            ap.error("--formfactor is not available for SP models (--down)")
         if a.type == "SOC":
             ap.error("--down builds an SP model; --type SOC does not apply")
         return main_sp(a)
-    if a.formfactor and a.mesh is None:
-        ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")
     seed = a.seedname
     lat, centres, spreads, nk = read_wout(seed + ".wout")
     nw, Rhr = read_hr(seed + "_hr.dat")
@@ -741,34 +783,82 @@ def main():
     if not a.formfactor:
         return 0
 
+    ch = channel_functions(seed, lat, centres, radius, nk)
+    wr = FFWriter(ffname, lat, centres, R, np.vstack([Qd, Qe]), len(Qd), a.mesh, a.ff_ecut)
+    grid = ch["grid"]
+    compute(wr, grid, ch["groups"], R, [(Qd, 0), (Qe, len(Qd))])
+    wr.close()
+    dS = ff_overlap_check(ffname, Qd, R, [(0, nw)])
+    print("form factors: {} written (BSE_FF_FILE; grid {}x{}x{} per cell)".format(ffname, *grid.M))
+    report_channel(seed, ch)
+    print("  max |F(R;0) - delta| {:.1e}".format(dS))
+    return 0
+
+
+def channel_functions(seed, lat, centres, radius, nk, offset=0):
+    """the plotted functions of one Wannier90 run as window groups (indices
+    from offset), normalised and with their phases fixed by seedname_r.dat"""
     if not os.path.exists(seed + "_r.dat"):
         raise SystemExit("--formfactor needs {}_r.dat (write_rmn = .true.) for the phases".format(seed))
     groups, grid, norms = plotted_groups(seed, lat, centres, radius, nk)
-    ph, checks = fix_phases(grid, groups, read_rdat(seed + "_r.dat"))
+    rdat = read_rdat(seed + "_r.dat")
+    ph, checks = fix_phases(grid, groups, rdat)
     kept = []
     for g in groups:                     # the norm within the radius
         lo, shape = grid.box(g.centre, g.radius, maxwidth=g.period)
         pts = grid.points(lo, shape) - g.centre
         w = g.on(lo, shape)[0]
         kept.append(float(np.sum(np.abs(w) ** 2 * (np.sum(pts * pts, axis=-1) <= g.radius ** 2))) * grid.dV)
-    wr = FFWriter(ffname, lat, centres, R, np.vstack([Qd, Qe]), len(Qd), a.mesh, a.ff_ecut)
-    compute(wr, grid, groups, R, [(Qd, 0), (Qe, len(Qd))])
-    wr.close()
-    ff = read_ff(ffname)
-    iq0 = int(np.argmin(np.abs(Qd).sum(axis=1)))
-    S = np.asarray(ff["F"][iq0], dtype=complex)
-    dS = max(float(np.abs(S[iR] - (np.eye(nw) if not np.any(Ri) else 0.0)).max()) for iR, Ri in enumerate(R))
-    rdat = read_rdat(seed + "_r.dat")
     dr = max(float(np.abs(pair_dipole(grid, groups[k[3] - 1], groups[k[4] - 1], np.array(k[:3]))
-                          - rdat[k]).max()) for k, _ in checks)
-    print("form factors: {} written (BSE_FF_FILE; grid {}x{}x{} per cell); plots normalised by {:.4g}-{:.4g}; "
-          "norm within the radii {:.5f}-{:.5f}".format(ffname, *grid.M, 1 / np.sqrt(norms.max()),
-                                                        1 / np.sqrt(norms.min()), min(kept), max(kept)))
-    print("  phases of the plots: {}; max |r_mn(R) - Wannier90's| on the {} pairs that fixed them: {:.1e} A".format(
-        " ".join("{:+.0f}".format(np.angle(p, deg=True)) for p in ph), len(checks), dr))
-    print("  max |F(R;0) - delta| {:.1e}".format(dS))
-    return 0
+                          - rdat[k]).max()) for k, _ in checks) if checks else 0.0
+    for g in groups:
+        g.index = [i + offset for i in g.index]
+    return {"groups": groups, "grid": grid, "norms": norms, "ph": ph, "checks": checks, "kept": kept, "dr": dr}
 
+
+def report_channel(seed, ch):
+    """what channel_functions found, printed"""
+    print("  {}: plots normalised by {:.4g}-{:.4g}; norm within the radii {:.5f}-{:.5f}".format(
+        seed, 1 / np.sqrt(ch["norms"].max()), 1 / np.sqrt(ch["norms"].min()), min(ch["kept"]), max(ch["kept"])))
+    print("  {}: phases of the plots: {}; max |r_mn(R) - Wannier90's| on the {} pairs that fixed them: "
+          "{:.1e} A".format(seed, " ".join("{:+.0f}".format(np.angle(p, deg=True)) for p in ch["ph"]),
+                            len(ch["checks"]), ch["dr"]))
+
+
+def ff_overlap_check(path, Qd, R, blocks):
+    """max |F(R; 0) - delta_mn delta_R0| over the diagonal blocks [(start, stop)]
+    and max |F(R; 0)| between blocks (different spins: zero by construction)"""
+    ff = read_ff(path)
+    iq0 = int(np.argmin(np.abs(Qd).sum(axis=1)))
+    dS = 0.0
+    for iR, Ri in enumerate(R):
+        S = np.asarray(ff["F"][iq0, iR], dtype=complex)
+        for i0, i1 in blocks:
+            blk = S[i0:i1, i0:i1]
+            dS = max(dS, float(np.abs(blk - (np.eye(i1 - i0) if not np.any(Ri) else 0.0)).max()))
+        for a0, a1 in blocks:
+            for b0, b1 in blocks:
+                if a0 != b0:
+                    dS = max(dS, float(np.abs(S[a0:a1, b0:b1]).max()))
+    return dS
+
+
+def check_spin_keyword(seed, want):
+    """--formfactor in SP: Wannier90 plots from UNKnnnnn.1 (spin = up, its
+    default) or UNKnnnnn.2 (spin = down); the .win of each run must ask for its
+    own channel, else the plots of the down run are made of the up states"""
+    win = seed + ".win"
+    if not os.path.exists(win):
+        print("warning: no {} to check that it plots the {} channel (spin = {})".format(win, want, want))
+        return
+    txt = "\n".join(l.split("!")[0].split("#")[0] for l in open(win))
+    m = re.search(r"^\s*spin\s*[=:]?\s*(\S+)", txt, re.I | re.M)
+    v = m.group(1).strip().lower() if m else "up"       # Wannier90: 'up' or 'down' anywhere in the value
+    got = "down" if "down" in v else "up" if "up" in v else v
+    if got != want:
+        raise SystemExit("{} plots the {} channel (spin = {}{}); the {} run needs spin = {} for --formfactor "
+                         "(Wannier90 reads UNKnnnnn.{} for the plots)".format(
+                             win, got, got, "" if m else ", the default", want, want, 1 if want == "up" else 2))
 
 if __name__ == "__main__":
     sys.exit(main())

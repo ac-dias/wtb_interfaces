@@ -325,8 +325,7 @@ def run_wannier():
     cmd = f"{PYTHON} {script_path} {q(seed)} --efermi {ef}"
     if sp:
         cmd += f" --down {q(down)}"
-    else:
-        cmd += formfactor_options([("Radius / sqrt(spread) of each function (--ff-radius)", "--ff-radius", "5.0")])
+    cmd += formfactor_options([("Radius / sqrt(spread) of each function (--ff-radius)", "--ff-radius", "5.0")])
 
     execute_cmd(cmd)
 
