@@ -19,3 +19,17 @@ SIESTA (numerical atomic orbitals) saves $H(\mathbf{R})$ and $S(\mathbf{R})$ of 
 ## Options of `siesta2wtb.py`
 
 --8<-- "siesta2wtb.md"
+
+## Without sisl: `siesta2wtb-hsx.py` { #sec-siesta-hsx }
+
+`python siesta2wtb-hsx.py RUN.HSX` reads the HSX file itself (numpy; scipy for `--rmatrix`/`--formfactor`) and writes `siesta-<TYPE>.dat` (or `.bin`) and `basis_set-<TYPE>`, and with `--rmatrix`/`--formfactor` the position matrix and form factors: the same as `siesta2wtb.py`, for SIESTA 4 and 5 and all spin types (non-collinear and spin–orbit runs as type SOC). The basis functions come from the `<label>.ion.xml` files SIESTA writes next to the run (`--ion-dir` for another folder), built as sisl builds them: the radial table holds $R(r)/r^l$; a cubic spline of $R(r)$, zero beyond the cutoff of the file, times SIESTA’s real harmonics. The integrals use the code of `siesta2wtb.py` (bipolar quadrature for $\mathbf r$, grid for the form factors).
+
+The HSX file holds everything the model needs in SIESTA 5 (HSX versions 1 and 2: cell, Fermi level, positions, species, orbitals $(n,l,\zeta)$, supercell index of every column, $H$ and $S$); SIESTA 4 (version 0) writes $H$, $S$ and the vectors $x_{ij}$ between the orbitals in single precision, without the cell, the positions and $E_F$, which come from the `.XV` and the first line of the `.EIG` file of the run (or `--efermi`); the lattice vector of each element is then $\mathbf R=x_{ij}-(\boldsymbol\tau_j-\boldsymbol\tau_i)$. The conventions are those sisl applies: $H$ in Ry; the stored matrix transposed in the orbitals; the non-collinear $H_{12}$ conjugated (SIESTA stores $D_2-iD_3$); spin–orbit $H_{11}=D_0+iD_4$, $H_{22}=D_1+iD_5$, $H_{12}=D_2+iD_3$, $H_{21}=D_6+iD_7$; $E_F$ subtracted from the spin-diagonal blocks; $m=-l..l$ for each $(n,l,\zeta)$.
+
+**Fixed total spin** (`Spin.Fix`/`FixSpin`): SIESTA has one Fermi level per spin. In SIESTA 5 the down block of the HSX file differs from the down bands of SIESTA’s `.bands` by $E_F^\uparrow-E_F^\downarrow$ (a constant; the zero is $E_F^\uparrow$, the one of the file); SIESTA 4 writes $E_F=0$ in the `.EIG`, so the model keeps absolute energies unless `--efermi` is given. `siesta2wtb.py` gives the same matrices.
+
+**Validation.** MoS$_2$ (DZP, PBE) with SIESTA 5.4.2 (HSX version 2) and 4.1.5 (version 0), NP, SP (fixed spin), non-collinear and SOC: $H(\mathbf R)$, $S(\mathbf R)$ and `basis_set` equal to those of `siesta2wtb.py` (sisl) within $10^{-11}$ eV ($3\times10^{-6}$ eV for the single-precision SIESTA 4 file); bands equal to SIESTA’s `calc.bands` within $5\times10^{-5}$ eV (SIESTA 5) and $10^{-4}$ eV (SIESTA 4) along $\Gamma$–M–K–$\Gamma$; position matrix and form factors equal to those of `siesta2wtb.py` within $2\times10^{-10}$ Å and $7\times10^{-9}$ (SIESTA 5; SIESTA 4: $5\times10^{-6}$ Å, from the positions of the `.XV`), overlap of the quadrature against SIESTA’s $S$ $3\times10^{-5}$, $F(\mathbf R;0)$ against $S$ $3.5\times10^{-5}$ (grid 0.15 Å).
+
+### Options of `siesta2wtb-hsx.py`
+
+--8<-- "siesta2wtb-hsx.md"

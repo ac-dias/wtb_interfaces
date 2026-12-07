@@ -132,6 +132,7 @@ script & code & model & NP & SP & \soc & $\br$ matrix & form factors & route to 
 \file{crystal2wtb.py}   & CRYSTAL              & S   & \checkmark & \checkmark & \checkmark$^b$ & \checkmark & \checkmark & real space\\
 \file{dftb2wtb.py}      & DFTB+                & S   & \checkmark & \checkmark & \checkmark$^c$ & \checkmark$^d$ & \checkmark$^d$ & real space\\
 \file{siesta2wtb.py}    & SIESTA (sisl)        & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
+\file{siesta2wtb-hsx.py} & SIESTA 4, 5 (HSX)   & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
 \file{openmx2wtb.py}    & OpenMX               & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
 \file{abacus2wtb.py}    & ABACUS (LCAO)        & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
 \file{cp2k2wtb.py}      & CP2K                 & S   & \checkmark & \checkmark & ---        & \checkmark & \checkmark & real space\\
@@ -578,6 +579,33 @@ SIESTA (numerical atomic orbitals) saves $H(\bR)$ and $S(\bR)$ of every cell in 
 \textbf{Validation.} Sn$_3$O$_4$: binary model; overlap of the quadrature against SIESTA's $S$; $F(\bR;0)$ against $S$.
 
 \options{siesta2wtb}
+
+\subsubsection*{Without sisl: \file{siesta2wtb-hsx.py}}\label{sec:siesta-hsx}
+
+\code{python siesta2wtb-hsx.py RUN.HSX} reads the HSX file itself (numpy; scipy for \code{-{}-rmatrix}/\code{-{}-formfactor})
+and writes \file{siesta-<TYPE>.dat} (or \file{.bin}) and \file{basis\_set-<TYPE>}, and with \code{-{}-rmatrix}/\code{-{}-formfactor}
+the position matrix and form factors: the same as \file{siesta2wtb.py}, for SIESTA 4 and 5 and all spin types
+(non-collinear and spin--orbit runs as type SOC). The basis functions come from the \file{<label>.ion.xml} files SIESTA
+writes next to the run (\code{-{}-ion-dir} for another folder), built as sisl builds them: the radial table holds $R(r)/r^l$;
+a cubic spline of $R(r)$, zero beyond the cutoff of the file, times SIESTA's real harmonics. The integrals use the code of
+\file{siesta2wtb.py} (bipolar quadrature for $\br$, grid for the form factors).
+
+The HSX file holds everything the model needs in SIESTA 5 (HSX versions 1 and 2: cell, Fermi level, positions, species, orbitals $(n,l,\zeta)$, supercell index of every column, $H$ and $S$); SIESTA 4 (version 0) writes $H$, $S$ and the vectors $x_{ij}$ between the orbitals in single precision, without the cell, the positions and $E_F$, which come from the \file{.XV} and the first line of the \file{.EIG} file of the run (or \code{-{}-efermi}); the lattice vector of each element is then $\bR=x_{ij}-(\boldsymbol\tau_j-\boldsymbol\tau_i)$. The conventions are those sisl applies: $H$ in Ry; the stored matrix transposed in the orbitals; the non-collinear $H_{12}$ conjugated (SIESTA stores $D_2-iD_3$); spin--orbit $H_{11}=D_0+iD_4$, $H_{22}=D_1+iD_5$, $H_{12}=D_2+iD_3$, $H_{21}=D_6+iD_7$; $E_F$ subtracted from the spin-diagonal blocks; $m=-l..l$ for each $(n,l,\zeta)$.
+
+\textbf{Fixed total spin} (\code{Spin.Fix}/\code{FixSpin}): SIESTA has one Fermi level per spin. In SIESTA 5 the down
+block of the HSX file differs from the down bands of SIESTA's \file{.bands} by $E_F^\uparrow-E_F^\downarrow$ (a constant; the
+zero is $E_F^\uparrow$, the one of the file); SIESTA 4 writes $E_F=0$ in the \file{.EIG}, so the model keeps absolute
+energies unless \code{-{}-efermi} is given. \file{siesta2wtb.py} gives the same matrices.
+
+\textbf{Validation.} MoS$_2$ (DZP, PBE) with SIESTA 5.4.2 (HSX version 2) and 4.1.5 (version 0), NP, SP (fixed spin),
+non-collinear and \soc: $H(\bR)$, $S(\bR)$ and \file{basis\_set} equal to those of \file{siesta2wtb.py} (sisl) within
+$10^{-11}$ eV ($3\times10^{-6}$ eV for the single-precision SIESTA 4 file); bands equal to SIESTA's \file{calc.bands} within
+$5\times10^{-5}$ eV (SIESTA 5) and $10^{-4}$ eV (SIESTA 4) along $\Gamma$--M--K--$\Gamma$; position matrix and form factors
+equal to those of \file{siesta2wtb.py} within $2\times10^{-10}$~\AA{} and $7\times10^{-9}$ (SIESTA 5; SIESTA 4: $5\times10^{-6}$~\AA,
+from the positions of the \file{.XV}); overlap of the quadrature against SIESTA's $S$ $3\times10^{-5}$, $F(\bR;0)$ against $S$
+$3.5\times10^{-5}$ (grid 0.15~\AA).
+
+\options{siesta2wtb-hsx}
 
 % ------------------------------------------------------------------
 \subsection{OpenMX --- \file{openmx2wtb.py}}
@@ -1471,7 +1499,8 @@ python3 ../siesta2wtb.py calc.fdf --rmatrix
 mv tb-soc* basis_set-soc system-info-soc.txt ../out-interface/
 \end{shell}
 Model: \file{tb-soc.bin} (binary, \code{PARAMS\_FORMAT= "binary"}). The relativistic pseudopotentials (\code{rel}) are
-needed for \soc; the \file{*.ion.xml} must be next to the fdf.
+needed for \soc; the \file{*.ion.xml} must be next to the fdf. Without sisl: \code{python3 ../siesta2wtb-hsx.py calc.HSX -o
+../out-interface} writes \file{siesta-SOC.dat} (add \code{-{}-rmatrix} for \file{siesta-SOC\_r.dat}).
 
 \subsection{YAeHMOP (\file{recipes/yaehmop2wtb}, extended H\"uckel+\soc)}
 Needs YAeHMOP from the fork \href{https://github.com/ac-dias/yaehmop}{\file{github.com/ac-dias/yaehmop}}.

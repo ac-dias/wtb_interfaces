@@ -24,4 +24,4 @@ phonopy>=2.20
 # --rmatrix/--formfactor (optional otherwise); also scipy
 # pyscf>=2.6
 
-# crystal2wtb.py, dftb2wtb.py, wannier2wtb.py, yaehmop2wtb.py: numpy only
+# siesta2wtb-hsx.py (reads the HSX file directly, no sisl), crystal2wtb.py, dftb2wtb.py, wannier2wtb.py, yaehmop2wtb.py: numpy only

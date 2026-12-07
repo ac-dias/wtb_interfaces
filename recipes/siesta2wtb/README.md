@@ -18,7 +18,8 @@ recipe).
 | `siesta-dft/struct.fdf` | the structure (included by `calc.fdf`) |
 | `siesta-dft/Mo.psf`, `S.psf` | Troullier-Martins pseudopotentials, **relativistic** (`rel` in the first line: needed for SOC) |
 | `siesta-dft/run_siesta.pbs` | example PBS job script |
-| `siesta2wtb.py` | the converter |
+| `siesta2wtb.py` | the converter (through sisl) |
+| `siesta2wtb-hsx.py` | the converter without sisl (reads the `.HSX` file and the `*.ion.xml` files directly) |
 | `out-interface/` | where the converter writes its outputs |
 | `wtb/input.dat`, `wtb/kpoints.dat` | WanTiBEXOS input (`tb-soc.bin`, `DFT= S`, `PARAMS_FORMAT= "binary"`) and k path |
 
@@ -72,6 +73,19 @@ It writes:
 
 The type is read from the run: `NP` (no spin), `sp` (spin polarized), `nc` (non-collinear) or `soc`.
 
+**Without sisl** (numpy, and scipy for `--rmatrix`/`--formfactor`; SIESTA 4 and 5):
+
+```bash
+cd siesta-dft
+python ../siesta2wtb-hsx.py calc.HSX -o ../out-interface --rmatrix
+```
+
+writes `out-interface/siesta-SOC.dat` (text; `--format binary` for `siesta-SOC.bin`), `basis_set-SOC` and
+`siesta-SOC_r.dat`: the same H(R), S(R), basis and position matrix as `siesta2wtb.py` (`--formfactor --mesh ...` for
+the form factors; the basis functions come from `Mo.ion.xml` and `S.ion.xml`). With a SIESTA 4 run it also reads
+`calc.XV` (cell, positions) and `calc.EIG` (Fermi level). Use `PARAMS_FILE= "siesta-SOC.dat"` in `wtb/input.dat` (and
+drop `PARAMS_FORMAT`, or set it to `"text"`).
+
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
@@ -98,6 +112,25 @@ All the options of the converter, as printed by its `--help` (the converter is t
 | `--ff-ecut` | FF_ECUT | --formfactor: exchange-term G vectors up to this energy, eV [100] |
 | `--ff-spacing` | FF_SPACING | --formfactor: real-space grid spacing, Angstrom [0.15] |
 | `--yes` | — | --formfactor: do not ask before writing a form factor file larger than 1 GB |
+
+`siesta2wtb-hsx.py`:
+
+| option | value | what it does |
+|--------|-------|--------------|
+| `hsx` (positional) | HSX | the HSX file of the run (SaveHS true) |
+| `-o`, `--outdir` | OUTDIR | output folder [.] |
+| `--name` | NAME | prefix of the TB file [siesta] |
+| `--efermi` | EFERMI | energy zero in eV [the Fermi level of the HSX file; SIESTA &lt;= 4.1: first line of the .EIG file] |
+| `--xv` | XV | HSX files of SIESTA &lt;= 4.1 only: the .XV file of the run, for the cell and the positions [&lt;HSX name&gt;.XV] |
+| `--eig` | EIG | HSX files of SIESTA &lt;= 4.1 only: the .EIG file of the run, for the Fermi level [&lt;HSX name&gt;.EIG] |
+| `--format` | text\|binary | layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
+| `--rmatrix` | — | also write &lt;name&gt;-&lt;TYPE&gt;_r.dat, the position matrix &lt;i,0\|r\|j,R&gt; of the basis (BSE_CENTER_FILE), by real-space quadrature of the orbitals of the *.ion.xml files |
+| `--formfactor` | — | also write &lt;name&gt;-&lt;TYPE&gt;_ff.bin, the form factors &lt;i,0\|exp(iQ.r)\|j,R&gt; of the basis (BSE_FF_FILE) for the direct term of the BSE on the --mesh k mesh and the exchange term up to --ff-ecut |
+| `--mesh` | NGX NGY NGZ | --formfactor: the k-point mesh of the BSE (required) |
+| `--ff-ecut` | FF_ECUT | --formfactor: exchange-term G vectors up to this energy, eV [100] |
+| `--ff-spacing` | FF_SPACING | --formfactor: real-space grid spacing, Angstrom [0.15] |
+| `--yes` | — | --formfactor: do not ask before writing a form factor file larger than 1 GB |
+| `--ion-dir` | ION_DIR | --rmatrix/--formfactor: folder of the &lt;label&gt;.ion.xml files [the folder of the HSX file] |
 
 ## Reference
 

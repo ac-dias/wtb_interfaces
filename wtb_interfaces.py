@@ -46,7 +46,7 @@ __      __   _     _  _   _____   ___   ___   ___  __  __   ___    ___
 \ \    / /  / \   | \| | |_   _| |_ _| | _ ) | __| \ \/ /  / _ \  / __|
  \ \/\/ /  / _ \  | .` |   | |    | |  | _ \ | _|   >  <  | (_) | \__ \
   \_/\_/  /_/ \_\ |_|\_|   |_|   |___| |___/ |___| /_/\_\  \___/  |___/
-                           T O O L S
+                      I N T E R F A C E S
 --------------------------------------------------------------------{COLORS['reset']}{COLORS['cyan']}
    ↪  The Bridge Between DFT and Tight-Binding.
    ↪  Choose your engine below to start the conversion.
@@ -216,6 +216,23 @@ def run_crystal():
 def run_siesta():
     """Interactive prompt to run siesta2wtb.py"""
     print(f"\n{COLORS['blue']}--- SIESTA to Wantibexos ---{COLORS['reset']}")
+    route = menu_choice("Converter", [("siesta2wtb.py: through sisl (fdf; --rmatrix, --formfactor)", "sisl"),
+                                      ("siesta2wtb-hsx.py: reads the HSX file directly, no sisl (SIESTA 4 and 5)", "hsx")], 1)
+    if route == "hsx":
+        script_path = os.path.join(SOURCE_DIR, "siesta2wtb-hsx.py")
+        hsx = get_input("HSX file of the run (SaveHS true)", "RUN.HSX")
+        outdir = get_input("Output folder (-o)", ".")
+        name = get_input("Prefix of the TB file (--name)", "siesta")
+        cmd = f"{PYTHON} {q(script_path)} {q(hsx)} -o {q(outdir)} --name {q(name)}"
+        ef = get_input("Energy zero in eV (--efermi) [blank: E_F of the HSX file; SIESTA 4: of the .EIG file]", "")
+        if ef:
+            cmd += f" --efermi {ef}"
+        if yes_no("Also write the position matrix (--rmatrix; needs the *.ion.xml files)?"):
+            cmd += " --rmatrix"
+        cmd += formfactor_options([("Real-space grid spacing in A (--ff-spacing)", "--ff-spacing", "0.15")])
+        cmd += tb_format()
+        execute_cmd(cmd)
+        return
     script_path = os.path.join(SOURCE_DIR, "siesta2wtb.py")
 
     input_fdf = get_input("SIESTA input FDF file (HSX and *.ion.xml next to it)", "RUN.fdf")

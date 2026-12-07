@@ -63,6 +63,7 @@ models (Wannier90, PAOFLOW-W) are text only: WanTiBEXOS has no binary layout for
 | [`crystal2wtb.py`](source/crystal2wtb.py) | CRYSTAL | S | ✓ | ✓ | ✓ ² | ✓ | ✓ |
 | [`dftb2wtb.py`](source/dftb2wtb.py) | DFTB+ | S | ✓ | ✓ | ✓ ³ | ✓ ⁴ | ✓ ⁴ |
 | [`siesta2wtb.py`](source/siesta2wtb.py) | SIESTA (via sisl) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
+| [`siesta2wtb-hsx.py`](source/siesta2wtb-hsx.py) | SIESTA 4 and 5 (HSX file, no sisl) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`openmx2wtb.py`](source/openmx2wtb.py) | OpenMX | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`abacus2wtb.py`](source/abacus2wtb.py) | ABACUS (LCAO) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`cp2k2wtb.py`](source/cp2k2wtb.py) | CP2K (Quickstep) | S | ✓ | ✓ | — | ✓ | ✓ |
@@ -150,6 +151,17 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
 - **Limitations:** needs sisl (0.14 or newer) and the `*.ion.xml` files of the run next to the fdf (for
   `--rmatrix` and `--formfactor`).
 - **Validated:** Sn₃O₄, position matrix and form factors against SIESTA's overlap.
+
+### SIESTA without sisl — `siesta2wtb-hsx.py`
+
+- Reads the `.HSX` file itself (numpy; scipy for the position matrix and form factors): the same H(R), S(R),
+  `basis_set`, position matrix and form factors as `siesta2wtb.py`, for all spin types; the basis functions come from
+  the `<label>.ion.xml` files of the run. SIESTA 5 (HSX versions 1, 2): the file is complete. SIESTA 4 (version 0): H, S in single precision, the
+  cell and positions from the `.XV` file and E_F from the `.EIG` file (or `--efermi`).
+- **Limitations:** Γ-only runs are refused; `--rmatrix`/`--formfactor` need the `*.ion.xml` files. With a fixed total spin SIESTA has one Fermi level per spin (see the manual).
+- **Validated:** MoS₂ with SIESTA 5.4.2 and 4.1.5, NP, SP, non-collinear and SOC: matrices equal to `siesta2wtb.py`'s
+  (1e-11 eV; 3e-6 eV for the single-precision SIESTA 4 file), bands equal to SIESTA's within 1e-4 eV; position matrix
+  and form factors equal to `siesta2wtb.py`'s within 2e-10 Å and 7e-9 (SIESTA 5).
 
 ### OpenMX — `openmx2wtb.py`
 
@@ -309,7 +321,7 @@ pip install -r requirements.txt
 ```
 
 The base requirements are Python ≥ 3.8 with numpy and scipy. Each interface then needs the Python packages of
-its code: sisl (SIESTA), phonopy (phonopy), PySCF (`pyscf2wtb.py`, `turbomole2wtb.py`, `crystal2wtb-soc.py`, and
+its code: sisl (SIESTA, `siesta2wtb.py`; `siesta2wtb-hsx.py` needs only numpy), phonopy (phonopy), PySCF (`pyscf2wtb.py`, `turbomole2wtb.py`, `crystal2wtb-soc.py`, and
 `crystal2wtb.py --rmatrix/--formfactor`; see above), GPAW (`gpaw2wtb.py`,
 runs with GPAW's Python) and PAOFLOW with mpi4py (`paoflow2wtb.py`, runs in PAOFLOW's environment). See
 [`requirements.txt`](requirements.txt).

@@ -158,7 +158,7 @@ python3 ../siesta2wtb.py calc.fdf --rmatrix
 mv tb-soc* basis_set-soc system-info-soc.txt ../out-interface/
 ```
 
-Model: `tb-soc.bin` (binary, `PARAMS_FORMAT= "binary"`). The relativistic pseudopotentials (`rel`) are needed for SOC; the `*.ion.xml` must be next to the fdf.
+Model: `tb-soc.bin` (binary, `PARAMS_FORMAT= "binary"`). The relativistic pseudopotentials (`rel`) are needed for SOC; the `*.ion.xml` must be next to the fdf. Without sisl: `python3 ../siesta2wtb-hsx.py calc.HSX -o ../out-interface` writes `siesta-SOC.dat` (add `--rmatrix` for `siesta-SOC_r.dat`).
 
 ## YAeHMOP (`recipes/yaehmop2wtb`, extended Hückel+SOC)
 
