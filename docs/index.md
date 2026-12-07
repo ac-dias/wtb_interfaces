@@ -5,7 +5,7 @@
 </div>
 
 **Interfaces from electronic-structure codes to WanTiBEXOS tight-binding models.**
-FHI-aims · CRYSTAL · DFTB+ · SIESTA · OpenMX · ABACUS · CP2K · Gaussian · PySCF · GPAW · YAeHMOP ·
+FHI-aims · CRYSTAL · DFTB+ · SIESTA · OpenMX · ABACUS · CP2K · Gaussian · PySCF · GPAW · Turbomole · YAeHMOP ·
 Quantum ESPRESSO + PAOFLOW · Wannier90 · phonopy
 
 [Get started](installation.md){ .md-button .md-button--primary }
@@ -17,7 +17,7 @@ Quantum ESPRESSO + PAOFLOW · Wannier90 · phonopy
 
 **WanTiBEXOS** computes band structures, optical properties and excitons (Bethe–Salpeter equation, BSE) from a tight-binding model: the Hamiltonian matrix elements $H_{ij}(\mathbf{R})=\langle i,\mathbf 0|\hat H|j,\mathbf{R}\rangle$ between the basis functions $i$ of the home cell and $j$ of the cell at the lattice vector $\mathbf{R}$ and, when the basis is not orthogonal, the overlap $S_{ij}(\mathbf{R})=\langle i,\mathbf 0|j,\mathbf{R}\rangle$.
 
-**WanTiBEXOS Interfaces** (`wtb_interfaces`) is the set of converters that write those models from the output of 14 electronic-structure codes (and of phonopy). Each converter is a single Python script in `source/`, runnable on its own, and writes
+**WanTiBEXOS Interfaces** (`wtb_interfaces`) is the set of converters that write those models from the output of 15 electronic-structure codes (and of phonopy). Each converter is a single Python script in `source/`, runnable on its own, and writes
 
 -   the tight-binding model ($H(\mathbf{R})$ and $S(\mathbf{R})$, or $H(\mathbf{R})$ of an orthogonal basis),
 
@@ -156,6 +156,17 @@ This site (also available as a [PDF manual](manual/wtb_interfaces_manual.pdf)) d
 <td style="text-align: center;">✓</td>
 <td style="text-align: center;">✓</td>
 <td style="text-align: center;"><span class="arithmatex">\(H(\mathbf{k})\)</span> FT</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>turbomole2wtb.py</code></td>
+<td style="text-align: left;">Turbomole (riper)</td>
+<td style="text-align: center;">S</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">orbitals <span class="arithmatex">\(\to H(\mathbf{k})\)</span> FT</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>yaehmop2wtb.py</code></td>

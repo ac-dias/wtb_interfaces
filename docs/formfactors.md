@@ -36,7 +36,7 @@ Bipolar quadrature with weight $e^{i\mathbf{Q}\cdot\mathbf{r}}$
 
 Analytic Fourier transform
 
-: (PySCF, default; CRYSTAL): the product of two Gaussians is a Gaussian, whose Fourier transform is analytic (`pyscf.gto.ft_ao`): exact and fast.
+: (PySCF, default; CRYSTAL; Turbomole): the product of two Gaussians is a Gaussian, whose Fourier transform is analytic (`pyscf.gto.ft_ao`): exact and fast.
 
 Not available
 

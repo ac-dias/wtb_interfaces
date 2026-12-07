@@ -1,6 +1,6 @@
 # Spin–orbit coupling computed by the tools { #sec-soc }
 
-Most interfaces read the SOC Hamiltonian that the code itself built (SIESTA, OpenMX, ABACUS, PySCF, Wannier90, YAeHMOP). For three codes the SOC term is computed or assembled by the interface, and for FHI-aims it is exported by a patch. In all cases the result is a spinor model
+Most interfaces read the SOC Hamiltonian that the code itself built (SIESTA, OpenMX, ABACUS, PySCF, Wannier90, YAeHMOP, and Turbomole, whose self-consistent two-component Hamiltonian is rebuilt from the spinor orbitals). For three codes the SOC term is computed or assembled by the interface, and for FHI-aims it is exported by a patch. In all cases the result is a spinor model
 
 $$
   H^{SOC}(\mathbf{R})=\begin{pmatrix} H^{\uparrow\uparrow}(\mathbf{R}) & H^{\uparrow\downarrow}(\mathbf{R})\\

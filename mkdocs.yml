@@ -89,6 +89,7 @@ nav:
       - Gaussian 16: interfaces/gaussian.md
       - PySCF: interfaces/pyscf.md
       - GPAW: interfaces/gpaw.md
+      - Turbomole: interfaces/turbomole.md
       - YAeHMOP: interfaces/yaehmop.md
       - QE + PAOFLOW: interfaces/paoflow.md
       - Wannier90: interfaces/wannier.md

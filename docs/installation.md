@@ -41,7 +41,7 @@ Running `install.sh` again on an existing environment only reinstalls the conver
 | `--conda CMD` | conda, mamba or micromamba executable \[mamba if found, else conda\] |
 | `--python X.Y` | Python version \[3.12\] |
 | `--recreate` | remove and recreate an existing environment |
-| `--no-pyscf` | skip PySCF (`pyscf2wtb.py` and `crystal2wtb-soc.py` will not work) |
+| `--no-pyscf` | skip PySCF (`pyscf2wtb.py`, `turbomole2wtb.py`, `crystal2wtb-soc.py` and `crystal2wtb.py --rmatrix/--formfactor` will not work) |
 | `--no-gpaw` | skip GPAW (`gpaw2wtb.py` will not work) |
 | `--with-paoflow[=SRC]` | also install PAOFLOW and mpi4py (OpenMPI of conda-forge), from PyPI or from the source folder `SRC` |
 | `--link-dir DIR` | also link the commands into `DIR` (e.g. `~/.local/bin`) |
@@ -65,13 +65,26 @@ Each interface then needs the Python packages of its code:
 
 -   `phonopy2wtb.py`: **phonopy**;
 
--   `pyscf2wtb.py` and `crystal2wtb-soc.py`: **PySCF** ($\ge 2.6$ for the GTH SOC potentials);
+-   `pyscf2wtb.py`, `turbomole2wtb.py`, `crystal2wtb-soc.py` (and `crystal2wtb.py` with `--rmatrix`/`--formfactor`): **PySCF** ($\ge 2.6$ for the GTH SOC potentials); see the table below;
 
 -   `gpaw2wtb.py`: **GPAW** ($\ge 24$, new calculator API); it runs with GPAW’s Python (`gpaw-python`);
 
 -   `paoflow2wtb.py`: **PAOFLOW** 3 with mpi4py; it runs in PAOFLOW’s environment;
 
 -   the others need only numpy (and scipy).
+
+## Which converters need PySCF { #sec-pyscf-deps }
+
+PySCF is a dependency of these converters only; the others do not import it.
+
+| converter | what PySCF does there | when |
+|---|---|---|
+| `pyscf2wtb.py` | it is the code being converted (runs inside the PySCF run, or reads its chkfile) | always |
+| `turbomole2wtb.py` | overlap $S(\mathbf k)$, $S(\mathbf R)$ of the basis set (the Hamiltonian is rebuilt from it); position matrix and form factors | always |
+| `crystal2wtb-soc.py` | spin–orbit integrals of the ECPs (`ECPso`); position matrix and form factors | always |
+| `crystal2wtb.py` | position matrix and form factors from the basis of the `.d12` | only with `--rmatrix` / `--formfactor` |
+
+`install.sh` installs PySCF unless `--no-pyscf` is given; in the menu, `WTB_PYSCF_PYTHON` chooses the Python that runs these converters (entries 12, 15 and 16).
 
 ## Running a converter
 
@@ -92,9 +105,9 @@ python3 source/wannier2wtb.py mos2 --efermi -1.2
 python3 wtb_interfaces.py
 ```
 
-It offers 15 entries: 1 FHI-aims, 2 CRYSTAL, 3 SIESTA, 4 DFTB+, 5 Quantum ESPRESSO (PAOFLOW), 6 Wannier90, 7 YAeHMOP, 8 phonopy, 9 OpenMX, 10 CP2K, 11 ABACUS, 12 PySCF, 13 GPAW, 14 Gaussian 16, 15 CRYSTAL with the SOC of the ECPs. The scripts run with the *same Python as the menu*, so start the menu with the Python that has the dependencies of the interface. PySCF and GPAW often live in their own Python; point the menu to them with
+It offers 16 entries: 1 FHI-aims, 2 CRYSTAL, 3 SIESTA, 4 DFTB+, 5 Quantum ESPRESSO (PAOFLOW), 6 Wannier90, 7 YAeHMOP, 8 phonopy, 9 OpenMX, 10 CP2K, 11 ABACUS, 12 PySCF, 13 GPAW, 14 Gaussian 16, 15 CRYSTAL with the SOC of the ECPs, 16 Turbomole (riper). The scripts run with the *same Python as the menu*, so start the menu with the Python that has the dependencies of the interface. PySCF and GPAW often live in their own Python; point the menu to them with
 
 ```bash
-export WTB_PYSCF_PYTHON=/path/to/pyscf-python   # entries 12 and 15
+export WTB_PYSCF_PYTHON=/path/to/pyscf-python   # entries 12, 15 and 16
 export WTB_GPAW_PYTHON=/path/to/gpaw-python     # entry 13
 ```

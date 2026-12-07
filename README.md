@@ -69,6 +69,7 @@ models (Wannier90, PAOFLOW-W) are text only: WanTiBEXOS has no binary layout for
 | [`gaussian2wtb.py`](source/gaussian2wtb.py) | Gaussian 16 (PBC) | S | ✓ | ✓ | — | ✓ | ✓ |
 | [`pyscf2wtb.py`](source/pyscf2wtb.py) | PySCF (pyscf.pbc) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`gpaw2wtb.py`](source/gpaw2wtb.py) | GPAW (LCAO) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
+| [`turbomole2wtb.py`](source/turbomole2wtb.py) | Turbomole (riper) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`yaehmop2wtb.py`](source/yaehmop2wtb.py) | YAeHMOP (extended Hückel) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`paoflow2wtb.py`](source/paoflow2wtb.py) | Quantum ESPRESSO + PAOFLOW | W and S | ✓ | — | in progress | centres | ✓ |
 | [`wannier2wtb.py`](source/wannier2wtb.py) | Wannier90 | W | ✓ | ✓ | ✓ | Wannier90's own | ✓ ⁵ |
@@ -199,6 +200,21 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
   of the position matrix is optional, `--paw-correction`).
 - **Validated:** Si bands within 4e-13 eV; MoS₂ SOC eigenvalues equal to GPAW's `soc_eigenstates` within 4e-5 eV.
 
+### Turbomole — `turbomole2wtb.py`
+
+- `riper` (Turbomole's periodic DFT) prints neither the Kohn-Sham nor the overlap matrix, but keeps the converged
+  orbitals of all bands of every k point (`RIPER.BANDS`, `2C.RIPER.BANDS`). The converter rebuilds S(k) from the
+  basis set of `control` (PySCF), checks C⁺SC = 1 and gets H(k) = S C ε C⁺ S (exact: C is square), then H(R) by a
+  Fourier transform over the k mesh; S(R) is computed exactly in real space. NP (closed shells), SP (`$uhf`) and
+  SOC (self-consistent two-component run, `$riper lghf on` + `$soghf`, with a spin-orbit ECP); 1D, 2D and 3D.
+  Position matrix and form factors are analytic (PySCF).
+- **Limitations:** a uniform k mesh (`$kpoints nkpoints`) that covers the range of the basis (the converter compares
+  its eigenvalues with riper's at Γ, off the shifted mesh); the basis written in `control` (no `->` references);
+  needs PySCF; shells up to f.
+- **Validated:** MoS₂ (NP, SOC), h-BN, a ferromagnetic Li chain (SP, 1D) and diamond (3D): eigenvalues equal to
+  riper's off the mesh within 1e-6–1e-4 eV; WanTiBEXOS bands equal to riper's band path within 1e-4–3e-3 eV (the
+  Fourier interpolation of the mesh).
+
 ### YAeHMOP — `yaehmop2wtb.py`
 
 - Reads H(k), S(k) dumped by YAeHMOP on a full Γ-centred mesh (`Dump Hamil`, `Dump Overlap`) and Fourier
@@ -272,6 +288,20 @@ export PATH=<env>/share/wtb_interfaces/bin:$PATH
 Run `./install.sh` again after updating the repository: on an existing environment it only reinstalls the
 converters, the commands and the module (`--recreate` rebuilds the environment).
 
+### Which converters need PySCF
+
+PySCF ([pyscf.org](https://pyscf.org)) is a dependency of these converters only; the others do not import it.
+
+| converter | what PySCF does there | when |
+|-----------|----------------------|------|
+| `pyscf2wtb.py` | it is the code being converted (runs inside the PySCF run, or reads its chkfile) | always |
+| `turbomole2wtb.py` | overlap S(k), S(R) of the basis set (the H is rebuilt from it); position matrix and form factors | always |
+| `crystal2wtb-soc.py` | spin-orbit integrals of the ECPs (`ECPso`); position matrix and form factors | always |
+| `crystal2wtb.py` | position matrix and form factors from the basis of the `.d12` | only with `--rmatrix` / `--formfactor` |
+
+`install.sh` installs PySCF unless `--no-pyscf` is given; in the menu, `WTB_PYSCF_PYTHON` chooses the Python that
+runs these converters.
+
 ### By hand
 
 ```bash
@@ -279,7 +309,8 @@ pip install -r requirements.txt
 ```
 
 The base requirements are Python ≥ 3.8 with numpy and scipy. Each interface then needs the Python packages of
-its code: sisl (SIESTA), phonopy (phonopy), PySCF (`pyscf2wtb.py`, `crystal2wtb-soc.py`), GPAW (`gpaw2wtb.py`,
+its code: sisl (SIESTA), phonopy (phonopy), PySCF (`pyscf2wtb.py`, `turbomole2wtb.py`, `crystal2wtb-soc.py`, and
+`crystal2wtb.py --rmatrix/--formfactor`; see above), GPAW (`gpaw2wtb.py`,
 runs with GPAW's Python) and PAOFLOW with mpi4py (`paoflow2wtb.py`, runs in PAOFLOW's environment). See
 [`requirements.txt`](requirements.txt).
 
@@ -316,6 +347,6 @@ Python as the menu. If PySCF or GPAW live in another Python, point the menu to i
 
 - **Real spherical harmonics:** every basis file uses the (l, m) convention of sisl/SIESTA, m = −l…l
   (p: y, z, x; d: xy, yz, z², xz, x²−y²; f: …), with the orbital name in the last column. Codes with other
-  orders or signs (ABACUS, FHI-aims, OpenMX, CRYSTAL, Quantum ESPRESSO) are converted or named accordingly.
+  orders or signs (ABACUS, FHI-aims, OpenMX, CRYSTAL, Turbomole, Quantum ESPRESSO) are converted or named accordingly.
 - **Phases:** H(k) = Σ_R e^{ik·R} H(R), with H_ij(R) = ⟨i,0|H|j,R⟩ (lattice vectors only).
 - **File order:** in the text `DFT= S` files the row index runs fastest, as WanTiBEXOS reads them.

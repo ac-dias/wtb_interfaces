@@ -23,6 +23,7 @@ README with the steps. Each recipe carries a copy of its converter (`<interface>
 | [`gaussian2wtb`](gaussian2wtb/) | Gaussian 16 (PBC) | PBE (NP) | no SOC in periodic DFT |
 | [`gpaw2wtb`](gpaw2wtb/) | GPAW (LCAO) | PBE (NP) | H(k), S(k) of the LCAO run, Fourier transform |
 | [`gpaw2wtb-soc`](gpaw2wtb-soc/) | GPAW (LCAO) | PBE + SOC | `--soc`: spin-orbit of the PAW spheres on the LCAO basis (projections), Fourier transform |
+| [`turbomole2wtb`](turbomole2wtb/) | Turbomole (riper) | PBE + SOC | two-component riper run; H(k) = S C ε C⁺ S from the orbitals of all bands, Fourier transform; validated |
 | [`phonopy2wtb`](phonopy2wtb/) | phonopy | phonons (ω²) | dynamical matrix D(R) from `phonopy_disp.yaml` + `FORCE_CONSTANTS`; validated (1e-4 THz²) |
 
 The recipes added on 2026-11-28 contain the inputs only: they will be run and validated (expected outputs,

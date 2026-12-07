@@ -50,7 +50,8 @@ Environment
       --python X.Y         Python version [$PYTHON_VERSION]
       --recreate           remove and recreate the environment if it exists
 Components (all interfaces need numpy/scipy; the defaults install everything except PAOFLOW)
-      --no-pyscf           skip PySCF (pyscf2wtb.py and crystal2wtb-soc.py will not work)
+      --no-pyscf           skip PySCF (pyscf2wtb.py, turbomole2wtb.py, crystal2wtb-soc.py and the
+                           --rmatrix/--formfactor of crystal2wtb.py will not work)
       --no-gpaw            skip GPAW (gpaw2wtb.py will not work)
       --with-paoflow[=SRC] also install PAOFLOW and mpi4py (OpenMPI from conda-forge), for paoflow2wtb.py:
                            from PyPI, or from the PAOFLOW source folder SRC

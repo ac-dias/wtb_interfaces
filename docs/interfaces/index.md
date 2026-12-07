@@ -14,6 +14,7 @@ Each page says what the code must write, what the interface reads and does, the 
 | Gaussian 16 (PBC) | `gaussian2wtb.py` | [Gaussian 16](gaussian.md) |
 | PySCF (pbc) | `pyscf2wtb.py` | [PySCF](pyscf.md) |
 | GPAW (LCAO) | `gpaw2wtb.py` | [GPAW](gpaw.md) |
+| Turbomole (riper) | `turbomole2wtb.py` | [Turbomole](turbomole.md) |
 | YAeHMOP | `yaehmop2wtb.py` | [YAeHMOP](yaehmop.md) |
 | Quantum ESPRESSO + PAOFLOW | `paoflow2wtb.py` | [QE + PAOFLOW](paoflow.md) |
 | Wannier90 | `wannier2wtb.py` | [Wannier90](wannier.md) |

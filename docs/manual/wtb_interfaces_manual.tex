@@ -85,7 +85,7 @@
   {\large \code{wtb\_interfaces}, menu v0.01\par}
   \vfill
   {\large FHI-aims $\cdot$ CRYSTAL $\cdot$ DFTB+ $\cdot$ SIESTA $\cdot$ OpenMX $\cdot$ ABACUS $\cdot$ CP2K
-   $\cdot$ Gaussian $\cdot$ PySCF $\cdot$ GPAW\\ YAeHMOP $\cdot$ Quantum ESPRESSO + PAOFLOW $\cdot$
+   $\cdot$ Gaussian $\cdot$ PySCF $\cdot$ GPAW\\ Turbomole $\cdot$ YAeHMOP $\cdot$ Quantum ESPRESSO + PAOFLOW $\cdot$
    Wannier90 $\cdot$ phonopy\par}
   \vspace{1cm}
   {\large \today\par}
@@ -104,7 +104,7 @@ the basis functions $i$ of the home cell and $j$ of the cell at the lattice vect
 not orthogonal, the overlap $S_{ij}(\bR)=\langle i,\mathbf 0|j,\bR\rangle$.
 
 \textbf{WanTiBEXOS Interfaces} (\code{wtb\_interfaces}) is the set of converters that write those models from the
-output of 14 electronic-structure codes (and of phonopy). Each converter is a single Python script in
+output of 15 electronic-structure codes (and of phonopy). Each converter is a single Python script in
 \file{source/}, runnable on its own, and writes
 \begin{itemize}
   \item the tight-binding model ($H(\bR)$ and $S(\bR)$, or $H(\bR)$ of an orthogonal basis),
@@ -138,6 +138,7 @@ script & code & model & NP & SP & \soc & $\br$ matrix & form factors & route to 
 \file{gaussian2wtb.py}  & Gaussian 16 (PBC)    & S   & \checkmark & \checkmark & ---        & \checkmark & \checkmark & real space\\
 \file{pyscf2wtb.py}     & PySCF (pbc)          & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & $H(\bk)$ FT\\
 \file{gpaw2wtb.py}      & GPAW (LCAO)          & S   & \checkmark & \checkmark & \checkmark$^e$ & \checkmark & \checkmark & $H(\bk)$ FT\\
+\file{turbomole2wtb.py} & Turbomole (riper)   & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & orbitals $\to H(\bk)$ FT\\
 \file{yaehmop2wtb.py}   & YAeHMOP              & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & $H(\bk)$ FT\\
 \file{paoflow2wtb.py}   & QE + PAOFLOW         & W, S& \checkmark & ---        & in progress & centres & \checkmark & $H(\bk)$ FT\\
 \file{wannier2wtb.py}   & Wannier90            & W   & \checkmark & \checkmark & \checkmark & Wannier90's & \checkmark & real space\\
@@ -204,7 +205,7 @@ option & what it does\\
 \code{-{}-conda CMD} & conda, mamba or micromamba executable [mamba if found, else conda]\\
 \code{-{}-python X.Y} & Python version [3.12]\\
 \code{-{}-recreate} & remove and recreate an existing environment\\
-\code{-{}-no-pyscf} & skip PySCF (\file{pyscf2wtb.py} and \file{crystal2wtb-soc.py} will not work)\\
+\code{-{}-no-pyscf} & skip PySCF (\file{pyscf2wtb.py}, \file{turbomole2wtb.py}, \file{crystal2wtb-soc.py} and \file{crystal2wtb.py -{}-rmatrix/-{}-formfactor} will not work)\\
 \code{-{}-no-gpaw} & skip GPAW (\file{gpaw2wtb.py} will not work)\\
 \code{-{}-with-paoflow[=SRC]} & also install PAOFLOW and mpi4py (OpenMPI of conda-forge), from PyPI or from the source folder \code{SRC}\\
 \code{-{}-link-dir DIR} & also link the commands into \code{DIR} (e.g.\ \file{\textasciitilde/.local/bin})\\
@@ -227,11 +228,33 @@ Each interface then needs the Python packages of its code:
 \begin{itemize}
   \item \file{siesta2wtb.py}: \textbf{sisl} ($\ge 0.14$);
   \item \file{phonopy2wtb.py}: \textbf{phonopy};
-  \item \file{pyscf2wtb.py} and \file{crystal2wtb-soc.py}: \textbf{PySCF} ($\ge 2.6$ for the GTH \soc{} potentials);
+  \item \file{pyscf2wtb.py}, \file{turbomole2wtb.py}, \file{crystal2wtb-soc.py} (and \file{crystal2wtb.py} with
+        \code{-{}-rmatrix}/\code{-{}-formfactor}): \textbf{PySCF} ($\ge 2.6$ for the GTH \soc{} potentials); see
+        Sec.~\ref{sec:pyscf-deps};
   \item \file{gpaw2wtb.py}: \textbf{GPAW} ($\ge 24$, new calculator API); it runs with GPAW's Python (\code{gpaw-python});
   \item \file{paoflow2wtb.py}: \textbf{PAOFLOW} 3 with mpi4py; it runs in PAOFLOW's environment;
   \item the others need only numpy (and scipy).
 \end{itemize}
+
+\subsection{Which converters need PySCF}\label{sec:pyscf-deps}
+
+PySCF is a dependency of these converters only; the others do not import it.
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}lXp{2.6cm}@{}}
+\toprule
+converter & what PySCF does there & when\\
+\midrule
+\file{pyscf2wtb.py} & it is the code being converted (runs inside the PySCF run, or reads its chkfile) & always\\
+\file{turbomole2wtb.py} & overlap $S(\bk)$, $S(\bR)$ of the basis set (the Hamiltonian is rebuilt from it); position
+  matrix and form factors & always\\
+\file{crystal2wtb-soc.py} & spin--orbit integrals of the ECPs (\code{ECPso}); position matrix and form factors & always\\
+\file{crystal2wtb.py} & position matrix and form factors from the basis of the \file{.d12} & only with
+  \code{-{}-rmatrix} or \code{-{}-formfactor}\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\file{install.sh} installs PySCF unless \code{-{}-no-pyscf} is given; in the menu, \code{WTB\_PYSCF\_PYTHON} chooses
+the Python that runs these converters (entries 12, 15 and 16).
 
 \subsection{Running a converter}
 
@@ -252,13 +275,13 @@ builds the command line and runs it:
 \begin{shell}
 python3 wtb_interfaces.py
 \end{shell}
-It offers 15 entries: 1 FHI-aims, 2 CRYSTAL, 3 SIESTA, 4 DFTB+, 5 Quantum ESPRESSO (PAOFLOW), 6 Wannier90,
+It offers 16 entries: 1 FHI-aims, 2 CRYSTAL, 3 SIESTA, 4 DFTB+, 5 Quantum ESPRESSO (PAOFLOW), 6 Wannier90,
 7 YAeHMOP, 8 phonopy, 9 OpenMX, 10 CP2K, 11 ABACUS, 12 PySCF, 13 GPAW, 14 Gaussian 16, 15 CRYSTAL with the
-\soc{} of the ECPs. The scripts run with the \emph{same Python as the menu}, so start the menu with the Python
+\soc{} of the ECPs, 16 Turbomole (riper). The scripts run with the \emph{same Python as the menu}, so start the menu with the Python
 that has the dependencies of the interface. PySCF and GPAW often live in their own Python; point the menu to
 them with
 \begin{shell}
-export WTB_PYSCF_PYTHON=/path/to/pyscf-python   # entries 12 and 15
+export WTB_PYSCF_PYTHON=/path/to/pyscf-python   # entries 12, 15 and 16
 export WTB_GPAW_PYTHON=/path/to/gpaw-python     # entry 13
 \end{shell}
 
@@ -301,7 +324,8 @@ Two families of interfaces exist:
   \item \textbf{Real-space readers} (CRYSTAL, DFTB+, SIESTA, OpenMX, ABACUS, CP2K, Gaussian, FHI-aims with the
         patch, Wannier90, phonopy): the code writes $H(\bR)$, $S(\bR)$ cell by cell, and the interface only
         reorders, completes and converts them. No approximation is introduced.
-  \item \textbf{Fourier-transform interfaces} (FHI-aims without the patch, PySCF, GPAW, YAeHMOP, PAOFLOW): the
+  \item \textbf{Fourier-transform interfaces} (FHI-aims without the patch, PySCF, GPAW, Turbomole, YAeHMOP, PAOFLOW;
+        Turbomole's mesh is Monkhorst--Pack, shifted for even $N$, and its $H(\bk)$ is rebuilt from the orbitals): the
         code gives $H(\bk)$, $S(\bk)$ on a full, $\Gamma$-centred mesh of $N=N_1N_2N_3$ points, and the
         interface computes
         \begin{equation}
@@ -357,6 +381,9 @@ orders or signs are converted:
   \item \textbf{Quantum ESPRESSO/PAOFLOW}: $m=1..2l+1$ of QE (p: pz, $-$px, $-$py; d: dz2, $-$dxz, $-$dyz,
         dx2-y2, dxy): the matrices stay in PAOFLOW's orbitals, the basis file gives the name without the sign.
   \item \textbf{SIESTA, DFTB+, CP2K, GPAW, PySCF}: already the sisl convention (PySCF: p in the order x y z).
+  \item \textbf{Turbomole}: p: x y z; d: dz2 dxz dyz dxy dx2-y2; f: fz3 fxz2 fyz2 fxyz fz(x2-y2) fx(x2-3y2) and
+        $-$fy(3x2-y2) (found by $C^\dagger SC=1$): the interface changes the sign of the last one, so the names are
+        exact.
 \end{itemize}
 Where possible the names were verified on the overlap: for an s orbital on atom A and the functions of a shell
 on atom B, $\langle s_A|\phi^{B}_{lm}\rangle$ is proportional to the real harmonic $Y_{lm}$ evaluated along the
@@ -734,6 +761,89 @@ eigenvalues on the mesh equal to GPAW's \code{soc\_eigenstates} within $4.2\time
 \options{gpaw2wtb}
 
 % ------------------------------------------------------------------
+\subsection{Turbomole (riper) --- \file{turbomole2wtb.py}}
+% ------------------------------------------------------------------
+
+Turbomole's periodic Kohn--Sham module \code{riper} (Gaussian basis, 1D, 2D and 3D periodicity, k points) prints
+neither the Kohn--Sham nor the overlap matrix. It keeps, however, the converged orbitals of \textbf{all} bands of
+every k point: \file{RIPER.BANDS} (closed shells, or both spins of a \code{\$uhf} run) and \file{2C.RIPER.BANDS}
+(two-component run). The interface rebuilds the overlap from the basis set written in \file{control} and inverts the
+eigenvalue problem:
+\begin{equation}
+  S(\bk)=\sum_{\bR}e^{i\bk\cdot\bR}S(\bR),\qquad C(\bk)^\dagger S(\bk)\,C(\bk)=1,\qquad
+  H(\bk)=S(\bk)\,C(\bk)\,\varepsilon(\bk)\,C(\bk)^\dagger S(\bk),
+\end{equation}
+exact because $C$ is square (all bands). $H(\bR)=\frac1N\sum_{\bk}e^{-i\bk\cdot\bR}H(\bk)$ on the k mesh, with $\bR$
+the shortest image of each atom pair in the supercell of the mesh; $S(\bR)$ is computed exactly in real space (PySCF).
+Usage: \code{python turbomole2wtb.py RUNDIR} (the folder of the run: \file{control}, \file{coord}, the band files,
+\file{riper\_bands.txt}, \file{riper.out}).
+
+\textbf{What is required.} On the command line only \code{RUNDIR} is required (all the options below are optional).
+The riper run must have:
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+keyword / file & why \\
+\midrule
+\code{\$periodic 1|2|3} & periodic run (molecular runs are refused)\\
+\code{\$cell} or \code{\$lattice} & the lattice (bohr, or \code{angs})\\
+\code{\$kpoints} / \code{nkpoints N1 [N2 [N3]]} & a uniform mesh, dense enough for the range of the basis (custom k-point lists are
+  not supported)\\
+\code{\$basis} & written in \file{control} or in the file of \code{\$basis file=} (as \code{define} writes it), without
+  \code{->} references; shells up to f\\
+\code{\$closed shells} & NP model\\
+\code{\$uhf} + \code{\$alpha shells}/\code{\$beta shells} & SP model\\
+\code{\$riper lghf on} + \code{\$soghf} & \soc{} model (two-component run; \code{\$uhf} occupations and an ECP with a spin--orbit
+  part, \code{lsomax} in \code{\$ecp}, for \soc{} of the heavy atoms)\\
+converged SCF & the converter uses the orbitals and energies of the last diagonalization\\
+\midrule
+\file{control}, \file{coord} & geometry, lattice, k mesh, basis\\
+\file{RIPER.BANDS}, \file{RIPER.BANDS.ENERGIES}, \file{riper\_bands.txt} & orbitals, energies, k points (NP, SP)\\
+\file{2C.RIPER.BANDS}, \file{2C.RIPER.BANDS.ENERGIES}, \file{2c\_riper\_bands.txt} & the same, two-component (\soc)\\
+\file{riper.out} & the Fermi level (energy zero), unless \code{-{}-efermi} is given\\
+\bottomrule
+\end{tabularx}
+\end{center}
+Optional: \code{kptlines} in \code{\$kpoints} makes riper write its bands along a path (\file{bands.xyz},
+\file{bands2c.xyz}), the reference to compare with the WanTiBEXOS bands (2D: two components per point).
+
+\textbf{Peculiarities.}
+\begin{itemize}
+  \item \textbf{The orthonormality check fixes the conventions.} $\max|C^\dagger SC-1|$ is printed (and must be
+        $\lesssim10^{-6}$); it is what found the conventions, which are not documented: Bloch sums $e^{+i\bk\cdot\mathbf T}$
+        over the atoms at the positions of \file{coord}; functions atom by atom, shells in the order of the basis set;
+        p: $x,y,z$; d: $z^2, xz, yz, xy, x^2-y^2$; f: $z^3, xz^2, yz^2, xyz, z(x^2-y^2), x(x^2-3y^2)$ and
+        $-y(3x^2-y^2)$, whose sign the interface changes in $H$, $S$, $\br$ and $F$ so that the names are exact
+        (Sec.~\ref{sec:lm}).
+  \item \textbf{Band files} (Fortran unformatted): record 1 holds $n_k$, $n_\mathrm{bf}$, $n_\mathrm{bf}n_\mathrm{bands}$ and
+        the number of spins; then, per k point, the real and the imaginary part of $C$
+        ($n_\mathrm{bf}\times n_\mathrm{bands}\times n_\mathrm{spin}$; in the two-component file $n_\mathrm{bands}=2n_\mathrm{bf}$
+        and the spin is the last index, spin up first). Energies (Hartree) in \file{*.ENERGIES}
+        ($n_\mathrm{bands}\times n_k\times n_\mathrm{spin}$), k points in \file{riper\_bands.txt}.
+  \item \textbf{k mesh.} \code{riper} uses a Monkhorst--Pack mesh shifted by half a step for even $N$ (not
+        $\Gamma$-centred) and writes only the k points distinct under time reversal in NP/SP ($H(-\bk)=H(\bk)^*$), all
+        of them in the two-component run; it adds $\Gamma$ for even meshes. On a shifted mesh $h(\bR+N\mathbf a)=-h(\bR)$,
+        so $H(\bR)$ is evaluated at the chosen image itself. The mesh must cover the range of the basis: the interface
+        compares its eigenvalues with riper's at $\Gamma$ (off the mesh) and warns above $10^{-2}$ eV.
+  \item \textbf{\soc} comes from riper's self-consistent two-component SCF (\code{\$riper lghf on}, \code{\$soghf}) with a
+        spin-orbit ECP (e.g.\ \code{ecp-28-dhf} for Mo, \code{lsomax} in \code{\$ecp}): it is read as it is.
+  \item \textbf{Lattice}: \code{\$cell} or \code{\$lattice} (bohr or \code{angs}); riper puts $\mathbf a$ along $x$ and
+        $\mathbf b$ in the $xy$ plane. The non-periodic directions get a vacuum vector (extent of the atoms + 20~\AA).
+  \item Energy zero: the Fermi level of \file{riper.out} (midgap for insulators), or \code{-{}-efermi}.
+  \item \textbf{Needs PySCF} (Sec.~\ref{sec:pyscf-deps}). The basis must be written in \file{control} (or in the file of
+        \code{\$basis file=}), without \code{->} references; shells up to f. Position matrix and form factors are
+        analytic (PySCF, as for CRYSTAL).
+\end{itemize}
+
+\textbf{Validation} (Turbomole 7.8.1, PBE, pob-TZVP-rev2): MoS$_2$ NP and \soc{} (6$\times$6), h-BN (12$\times$12), a
+ferromagnetic Li chain (SP, 1D) and diamond (3D). $C^\dagger SC=1$ within $10^{-6}$; eigenvalues of the model equal to
+riper's at $\Gamma$, off the mesh, within $10^{-6}$ (MoS$_2$) to $3\times10^{-4}$ eV (Li chain); WanTiBEXOS bands along
+a path equal to riper's within $8\times10^{-5}$ eV (h-BN, 12$\times$12) to $3\times10^{-3}$ eV (MoS$_2$, 6$\times$6:
+the Fourier interpolation of the coarse mesh).
+
+\options{turbomole2wtb}
+
+% ------------------------------------------------------------------
 \subsection{YAeHMOP --- \file{yaehmop2wtb.py}}
 % ------------------------------------------------------------------
 
@@ -943,7 +1053,7 @@ with a basis of $3N_\mathrm{atoms}$ elements (atom $\times$ Cartesian direction)
 % ==================================================================
 
 Most interfaces read the \soc{} Hamiltonian that the code itself built (SIESTA, OpenMX, ABACUS, PySCF, Wannier90,
-YAeHMOP). For three codes the \soc{} term is computed or assembled by the interface, and for FHI-aims it is
+YAeHMOP, and Turbomole, whose self-consistent two-component Hamiltonian is rebuilt from the spinor orbitals). For three codes the \soc{} term is computed or assembled by the interface, and for FHI-aims it is
 exported by a patch. In all cases the result is a spinor model
 \begin{equation}
   H^{\soc}(\bR)=\begin{pmatrix} H^{\uparrow\uparrow}(\bR) & H^{\uparrow\downarrow}(\bR)\\
@@ -1146,8 +1256,8 @@ from the code's $S$.
     the residual of the translation check is $2$--$7\times10^{-5}$ \ang{} (grid precision, \code{scf.energycutoff}).
     ABACUS writes \file{data-rR-sparse.csr} (\code{out\_mat\_r 1}), converted to \ang{} with the sign of the odd-$m$
     orbitals.
-  \item[Analytic] (PySCF, CRYSTAL): the integrals \code{int1e\_r} of the Gaussian basis between the cell and the cell
-    shifted by $\bR$ (CRYSTAL: the basis of the \file{.d12} built with PySCF).
+  \item[Analytic] (PySCF, CRYSTAL, Turbomole): the integrals \code{int1e\_r} of the Gaussian basis between the cell and
+    the cell shifted by $\bR$ (CRYSTAL: the basis of the \file{.d12} built with PySCF; Turbomole: the basis of \file{control}).
   \item[Wannier90]: \file{seedname\_r.dat} written by Wannier90 itself (\code{write\_rmn}).
   \item[Orbital centres] (PAOFLOW): the centres of the orbitals on the diagonal of $\bR=0$ (the L\"owdin orbitals are
     orthonormal; no inter-orbital dipoles).
@@ -1205,7 +1315,7 @@ ask), unless \code{-{}-yes} is given. The values are stored in single precision.
     Sec.~\ref{sec:rmatrix} with the phase in the integrand. It is needed for all-electron bases (Gaussian's, and the
     numeric orbitals of FHI-aims), whose core functions (exponents of thousands of bohr$^{-2}$, width $\sim0.01$ \ang) no practical grid resolves (error 0.39 on
     a grid, $3\times10^{-8}$ with the quadrature).
-  \item[Analytic Fourier transform] (PySCF, default; CRYSTAL): the product of two Gaussians is a Gaussian, whose Fourier
+  \item[Analytic Fourier transform] (PySCF, default; CRYSTAL; Turbomole): the product of two Gaussians is a Gaussian, whose Fourier
     transform is analytic (\code{pyscf.gto.ft\_ao}): exact and fast.
   \item[Not available]: phonopy.
 \end{description}
@@ -1398,6 +1508,16 @@ gpaw-python ../gpaw2wtb.py ../gpaw/mos2.gpw --rmatrix
 \end{shell}
 Model: \file{gpaw-NP.dat}. In \file{gpaw2wtb-soc} the GPAW script itself calls \code{gpaw2wtb.export(..., soc=True)} and
 writes \file{gpaw-SOC.dat}, plus GPAW's \soc{} eigenvalues on the mesh as reference; run it \emph{serially}.
+
+\subsection{Turbomole (\file{recipes/turbomole2wtb}, PBE+\soc, two-component riper)}
+\begin{shell}
+cd turbomole && qsub run_riper.pbs     # control is complete (basis, SO-ECP of Mo): no define needed
+cd ..
+python3 turbomole2wtb.py turbomole -o out-interface --rmatrix   # Python with PySCF
+\end{shell}
+Model: \file{turbomole-SOC.dat} (spin up block first). The converter prints $\max|C^\dagger SC-1|$ and the difference to
+riper's eigenvalues at $\Gamma$ (off the mesh); \file{turbomole/bands2c.xyz} is riper's band path, the reference.
+Validated: WanTiBEXOS bands = riper's within $3\times10^{-3}$ eV.
 
 \subsection{phonopy (\file{recipes/phonopy2wtb}, phonons)}
 \begin{shell}

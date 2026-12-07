@@ -84,7 +84,7 @@ def yes_no(title, default_yes=False):
     return menu_choice(title, opts, 2 if default_yes else 1)
 
 def formfactor_options(extra):
-    """The --formfactor options shared by siesta2wtb, wannier2wtb, paoflow2wtb, yaehmop2wtb, openmx2wtb, cp2k2wtb, abacus2wtb, pyscf2wtb, gaussian2wtb, aims2wtb, crystal2wtb and crystal2wtb-soc.
+    """The --formfactor options shared by siesta2wtb, wannier2wtb, paoflow2wtb, yaehmop2wtb, openmx2wtb, cp2k2wtb, abacus2wtb, pyscf2wtb, gaussian2wtb, aims2wtb, crystal2wtb, crystal2wtb-soc and turbomole2wtb.
     extra: [(prompt, flag, default)] specific to each script (blank answer = not passed)."""
     if not yes_no("Also write the BSE form factors (--formfactor)?"):
         return ""
@@ -534,6 +534,25 @@ def run_crystal_soc():
     cmd += tb_format()
     execute_cmd(cmd)
 
+def run_turbomole():
+    """Interactive prompt to run turbomole2wtb.py (with the Python of PySCF: it rebuilds the overlap)"""
+    print(f"\n{COLORS['blue']}--- Turbomole (riper, periodic) to Wantibexos ---{COLORS['reset']}")
+    print(" Converged riper run with $kpoints nkpoints (NP, SP with $uhf, or SOC: $riper lghf on + $soghf);")
+    print(" reads control, coord, (2C.)RIPER.BANDS* and riper_bands.txt; needs PySCF (see the script)")
+    script_path = os.path.join(SOURCE_DIR, "turbomole2wtb.py")
+    rundir = get_input("Folder of the riper run", ".")
+    outdir = get_input("Output folder (-o)", ".")
+    name = get_input("Prefix of the TB file (--name)", "turbomole")
+    cmd = f"{PYSCF_PYTHON} {q(script_path)} {q(rundir)} -o {q(outdir)} --name {q(name)}"
+    ef = get_input("Energy zero in eV (--efermi) [blank: the Fermi level of riper.out]", "")
+    if ef:
+        cmd += f" --efermi {ef}"
+    if yes_no("Also write the position matrix (--rmatrix, analytic)?"):
+        cmd += " --rmatrix"
+    cmd += formfactor_options([])
+    cmd += tb_format()
+    execute_cmd(cmd)
+
 def execute_cmd(cmd):
     """Executes the assembled command in the terminal."""
     print(f"\n{COLORS['yellow']}Executing: {cmd}{COLORS['reset']}\n")
@@ -559,9 +578,10 @@ def main():
         print(" 13. GPAW (LCAO)")
         print(" 14. Gaussian 16 (PBC)")
         print(" 15. CRYSTAL + SOC of the ECPs (crystal2wtb-soc.py)")
+        print(" 16. Turbomole (riper, periodic)")
         print("  0. Exit\n")
         
-        choice = input(f" Select an option [0-15]: ").strip()
+        choice = input(f" Select an option [0-16]: ").strip()
         
         if choice == '1':
             run_aims()
@@ -593,6 +613,8 @@ def main():
             run_gaussian()
         elif choice == '15':
             run_crystal_soc()
+        elif choice == '16':
+            run_turbomole()
         elif choice == '0':
             print(f"\n{COLORS['green']}Exiting... Have a great day!{COLORS['reset']}\n")
             sys.exit(0)

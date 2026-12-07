@@ -22,7 +22,7 @@ OUT = HERE / "options"
 
 SCRIPTS = ["aims2wtb.py", "crystal2wtb.py", "crystal2wtb-soc.py", "dftb2wtb.py", "siesta2wtb.py",
            "openmx2wtb.py", "abacus2wtb.py", "cp2k2wtb.py", "gaussian2wtb.py", "pyscf2wtb.py",
-           "gpaw2wtb.py", "yaehmop2wtb.py", "paoflow2wtb.py", "wannier2wtb.py", "phonopy2wtb.py"]
+           "gpaw2wtb.py", "turbomole2wtb.py", "yaehmop2wtb.py", "paoflow2wtb.py", "wannier2wtb.py", "phonopy2wtb.py"]
 
 UNICODE = {"Å": r"\AA{}", "ω": r"$\omega$", "Γ": r"$\Gamma$", "²": r"$^2$", "³": r"$^3$", "≤": r"$\le$",
            "≥": r"$\ge$", "→": r"$\to$", "×": r"$\times$", "−": "-", "–": "--", "—": "---", "·": r"$\cdot$",

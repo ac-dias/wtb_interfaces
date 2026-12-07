@@ -202,6 +202,16 @@ gpaw-python ../gpaw2wtb.py ../gpaw/mos2.gpw --rmatrix
 
 Model: `gpaw-NP.dat`. In `gpaw2wtb-soc` the GPAW script itself calls `gpaw2wtb.export(..., soc=True)` and writes `gpaw-SOC.dat`, plus GPAW’s SOC eigenvalues on the mesh as reference; run it *serially*.
 
+## Turbomole (`recipes/turbomole2wtb`, PBE+SOC, two-component riper)
+
+```bash
+cd turbomole && qsub run_riper.pbs     # control is complete (basis, SO-ECP of Mo): no define needed
+cd ..
+python3 turbomole2wtb.py turbomole -o out-interface --rmatrix   # Python with PySCF
+```
+
+Model: `turbomole-SOC.dat` (spin up block first). The converter prints $\max|C^\dagger SC-1|$ and the difference to riper’s eigenvalues at $\Gamma$ (off the mesh); `turbomole/bands2c.xyz` is riper’s band path, the reference. Validated: WanTiBEXOS bands = riper’s within $3\times10^{-3}$ eV.
+
 ## phonopy (`recipes/phonopy2wtb`, phonons)
 
 ```bash

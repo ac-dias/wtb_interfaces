@@ -31,7 +31,7 @@ From the code
 
 Analytic
 
-: (PySCF, CRYSTAL): the integrals `int1e_r` of the Gaussian basis between the cell and the cell shifted by $\mathbf{R}$ (CRYSTAL: the basis of the `.d12` built with PySCF).
+: (PySCF, CRYSTAL, Turbomole): the integrals `int1e_r` of the Gaussian basis between the cell and the cell shifted by $\mathbf{R}$ (CRYSTAL: the basis of the `.d12` built with PySCF; Turbomole: the basis of `control`).
 
 Wannier90
 

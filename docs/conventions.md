@@ -34,7 +34,7 @@ Two families of interfaces exist:
 
 -   **Real-space readers** (CRYSTAL, DFTB+, SIESTA, OpenMX, ABACUS, CP2K, Gaussian, FHI-aims with the patch, Wannier90, phonopy): the code writes $H(\mathbf{R})$, $S(\mathbf{R})$ cell by cell, and the interface only reorders, completes and converts them. No approximation is introduced.
 
--   **Fourier-transform interfaces** (FHI-aims without the patch, PySCF, GPAW, YAeHMOP, PAOFLOW): the code gives $H(\mathbf{k})$, $S(\mathbf{k})$ on a full, $\Gamma$-centred mesh of $N=N_1N_2N_3$ points, and the interface computes
+-   **Fourier-transform interfaces** (FHI-aims without the patch, PySCF, GPAW, Turbomole, YAeHMOP, PAOFLOW; Turbomole’s mesh is Monkhorst–Pack, shifted for even $N$, and its $H(\mathbf k)$ is rebuilt from the orbitals): the code gives $H(\mathbf{k})$, $S(\mathbf{k})$ on a full, $\Gamma$-centred mesh of $N=N_1N_2N_3$ points, and the interface computes
 
     $$
       H_{ij}(\mathbf{R})=\frac1N\sum_{\mathbf{k}} e^{-i\mathbf{k}\cdot\mathbf{R}}\,H_{ij}(\mathbf{k}).
@@ -70,6 +70,8 @@ The last column of `basis_set-*` is the name of the table (`l<l>m<m>` outside it
 -   **Quantum ESPRESSO/PAOFLOW**: $m=1..2l+1$ of QE (p: pz, $-$px, $-$py; d: dz2, $-$dxz, $-$dyz, dx2-y2, dxy): the matrices stay in PAOFLOW’s orbitals, the basis file gives the name without the sign.
 
 -   **SIESTA, DFTB+, CP2K, GPAW, PySCF**: already the sisl convention (PySCF: p in the order x y z).
+
+-   **Turbomole**: p: x y z; d: dz2 dxz dyz dxy dx2-y2; f: fz3 fxz2 fyz2 fxyz fz(x2-y2) fx(x2-3y2) and $-$fy(3x2-y2) (found by $C^\dagger SC=1$): the interface changes the sign of the last one, so the names are exact.
 
 Where possible the names were verified on the overlap: for an s orbital on atom A and the functions of a shell on atom B, $\langle s_A|\phi^{B}_{lm}\rangle$ is proportional to the real harmonic $Y_{lm}$ evaluated along the bond direction, and the correlation over all pairs is 1.000000 in the tests.
 

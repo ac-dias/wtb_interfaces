@@ -1,0 +1,11 @@
+#!/bin/bash
+#PBS -N riper-mos2-soc
+#PBS -l select=1:ncpus=8
+#PBS -l walltime=04:00:00
+#PBS -j oe
+# Example job script (PBS): adapt the resources, the scheduler directives and the way the programs
+# below are made available on your machine (environment modules, PATH, ...).
+cd "$PBS_O_WORKDIR"
+# make available here: Turbomole >= 7.8 (riper, SMP version: TURBODIR, PATH), e.g. after sourcing Config_turbo_env
+export PARNODES=8 OMP_NUM_THREADS=8
+riper > riper.out 2>&1

@@ -20,4 +20,8 @@ phonopy>=2.20
 # PAOFLOW
 # mpi4py
 
+# PySCF: pyscf2wtb.py, turbomole2wtb.py, crystal2wtb-soc.py (always) and crystal2wtb.py
+# --rmatrix/--formfactor (optional otherwise); also scipy
+# pyscf>=2.6
+
 # crystal2wtb.py, dftb2wtb.py, wannier2wtb.py, yaehmop2wtb.py: numpy only
