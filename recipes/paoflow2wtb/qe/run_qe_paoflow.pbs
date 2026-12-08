@@ -14,3 +14,16 @@ mpirun -np 16 pw.x -nk 4 -in nscf.in > nscf.out
 # make available here: the Python environment of PAOFLOW (python with PAOFLOW and mpi4py, and its mpirun)
 cd ../out-interface
 mpirun -np 16 python ../paoflow2wtb.py ../qe/tmp/mos2.save --npool 16 > paoflow2wtb.log
+cp tb-SOC.dat ../wtb/
+cd ../wtb
+# make available here: WanTiBEXOS (wtb.x)
+wtb.x < input.dat > wtb.log 2>&1
+cd ..
+# a Python with numpy and matplotlib
+python compare_bands.py kpoints
+cd qe
+rm -rf tmp_bands && mkdir tmp_bands && cp -r tmp/mos2.save tmp_bands/
+# make available here: Quantum ESPRESSO (pw.x) again
+mpirun -np 16 pw.x -nk 4 -in bands.in > bands.out
+cd ..
+python compare_bands.py compare

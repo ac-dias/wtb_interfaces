@@ -21,11 +21,13 @@ and writes the same model for both tight-binding readers of WanTiBEXOS, in
 the current directory:
 
     DFT= "W"   <seedname>-NP.dat  WanTiBEXOS header + Wannier90 hr.dat
+                                  (-SOC.dat for a fully relativistic run)
                <seedname>_r.dat   Wannier90 position matrix with the orbital
                                   centres (the atomic positions) on the R = 0
                                   diagonal and nothing else: BSE_CENTER_FILE
     DFT= "S"   tb-NP.dat          the layout of siesta2wtb.py, S(R) = 1
-               basis_set-NP       the orbitals: centre, species, l m in the
+                                  (tb-SOC.dat)
+               basis_set-NP       (basis_set-SOC) the orbitals: centre, species, l m in the
                                   convention of every interface, name
     <seedname>-info.txt           the orbitals and the checks below
     <seedname>_ff.bin             with --formfactor: the form factors
@@ -61,8 +63,43 @@ between the grid points it is the minimal-image interpolation.
 
 Energies are PAOFLOW's: eV, zero at the Fermi level of the DFT run. The
 Fermi level written in the files is mid-gap on the grid for an insulator
-and 0 otherwise (--efermi overrides it); the scissor line is 0. Only
-unpolarized runs (NP). Tested with PAOFLOW 3.0.0 and Quantum ESPRESSO 7.6.
+and 0 otherwise (--efermi overrides it); the scissor line is 0.
+
+Spin: unpolarized runs (NP) and fully relativistic runs (SOC: noncolin,
+lspinorb and FR pseudopotentials; PAOFLOW reads dftSO from the XML).
+Collinear spin-polarized runs (nspin = 2) are not supported. In a fully
+relativistic run PAOFLOW's orbitals are the spinors |j, m_j> of the
+pseudo-atomic wavefunctions of each (n, l, j) channel; the script rotates
+H(k) to the real harmonics of QE times spin, all the orbitals spin up and
+then the same orbitals spin down (s, p, d and f shells), with the matrix of
+the spinors PAOFLOW actually builds (calc_ylmg_so; see j_to_lm below).
+PAOFLOW's own j_to_lm_hamiltonian (3.0.0) is not used: its Clebsch-Gordan
+signs differ from those spinors, and its "lm" orbitals mix the spin between
+shells (the bands are the same, the spin character is not). The files
+are then <seedname>-SOC.dat, tb-SOC.dat and basis_set-SOC (spin 1, then -1);
+tb-SOC.dat (DFT= "S") keeps the spin blocks, <seedname>-SOC.dat and
+<seedname>_r.dat (DFT= "W") alternate the spin of each orbital (orbital 1
+up, orbital 1 down, ...), the order of Wannier90's spinor models, which
+wtb.x assumes for DFT= "W" in its spin operators. The info file prints
+time-reversal checks of the spin blocks. PAOFLOW's projected model breaks
+time reversal slightly (Kramers pairs split by some meV in MoS2): for a
+non-magnetic run the script imposes it, H(R) -> (H + T H T^-1)/2 with
+T = -i sigma_y K (real orbitals: H_uu <-> H_dd*, H_ud <-> -H_du*), and
+prints the change (--no-tr-sym keeps H as it is; magnetic runs are never
+symmetrized). --formfactor is NP only.
+
+Non-orthogonal model (--nonortho): PAOFLOW's model lives in the Loewdin
+orbitals |w> = |phi> S^-1/2 of its pseudo-atomic orbitals (PAO) |phi>, with
+S_ij(k) = <phi_i k|phi_j k> (ortho_atwfc_k). With --nonortho the DFT= "S" file
+tb-<TYPE> holds the model in the PAO themselves, H_PAO(k) = S^1/2 H(k) S^1/2,
+and the overlap S(R) of the PAO (Fourier transform of S(k) from calc_atwfc_k
+on the grid, minimal images as H; its real part, and for SOC its
+spin-independent part Re (S_uu + S_dd)/2 (x) 1, H_PAO built with that same S).
+On the grid the bands are PAOFLOW's; off the grid the PAO model interpolates
+differently (in MoS2 the valence is closer to pw.x: 0.021 against 0.036 eV).
+The DFT= "W" file stays orthogonal; no form factors with --nonortho.
+
+Tested with PAOFLOW 3.0.0 and Quantum ESPRESSO 7.4 and 7.6.
 """
 import argparse
 import os
@@ -116,12 +153,12 @@ def _lat_lines(lat):
     return "".join("{:16.10f} {:16.10f} {:16.10f}\n".format(*v) for v in lat)
 
 
-def write_w90(path, R, HR, lat, efermi, header):
-    """DFT= "W": NP, scissor, Fermi level, a1-a3 (A), then a Wannier90
+def write_w90(path, R, HR, lat, efermi, header, kind="NP"):
+    """DFT= "W": NP or SOC, scissor, Fermi level, a1-a3 (A), then a Wannier90
     hr.dat (row index fastest, as Wannier90 writes it), degeneracies 1"""
     nR, nawf = len(R), HR.shape[1]
     with open(path, "w") as f:
-        f.write("NP\n{:.6f}\n{:.6f}\n".format(0.0, efermi))
+        f.write("{}\n{:.6f}\n{:.6f}\n".format(kind, 0.0, efermi))
         f.write(_lat_lines(lat))
         f.write(header + "\n")
         f.write("{:12d}\n{:12d}\n".format(nawf, nR))
@@ -222,20 +259,21 @@ FORMAT_HELP = ("layout of the tight-binding file: text (PARAMS_FORMAT= \"text\" 
                "wtb_tbfile.py) [text]")
 
 
-def write_tbnp(path, R, HR, lat, efermi):
-    """DFT= "S": the tb-NP.dat of siesta2wtb.py (R Cartesian in A, row
-    index fastest), S = 1 at R = 0"""
+def write_tbnp(path, R, HR, lat, efermi, kind="NP", SR=None):
+    """DFT= "S": the tb-NP.dat (or tb-SOC.dat) of siesta2wtb.py (R Cartesian
+    in A, row index fastest); S(R) = SR (real), or S = 1 at R = 0 when SR is None"""
     nR, nawf = len(R), HR.shape[1]
+    if SR is None:
+        SR = np.array([np.eye(nawf) if not np.any(r) else np.zeros((nawf, nawf)) for r in R])
     with open(path, "w") as f:
-        f.write("NP\n{:.6f}\n{:.6f}\n".format(0.0, efermi))
+        f.write("{}\n{:.6f}\n{:.6f}\n".format(kind, 0.0, efermi))
         f.write(_lat_lines(lat))
         f.write("{}\n{}\n".format(nawf, nR))
         f.write("#rcell x   rcell y   rcell z   i   j   ReH   ImH   S\n")
-        for r, rc, h in zip(R, R @ lat, HR):
-            zero = not np.any(r)
+        for r, rc, h, sr in zip(R, R @ lat, HR, SR):
             for n in range(nawf):
                 for m in range(nawf):
-                    s = 1.0 if (zero and m == n) else 0.0
+                    s = sr[m, n].real
                     f.write("{:.10f}   {:.10f}   {:.10f}   {}   {}   {:.9f}   {:.9f}   {:.9f}\n".format(
                         rc[0], rc[1], rc[2], m + 1, n + 1, h[m, n].real, h[m, n].imag, s))
 
@@ -258,15 +296,19 @@ ORBITAL_NAME = {(0, 0): "s",
                 (3, 1): "fxz2", (3, 2): "fz(x2-y2)", (3, 3): "fx(x2-3y2)"}
 
 
-def write_basis_set(path, orbitals):
-    """basis_set-NP: index, species, centre (A), l, m (sisl convention), spin, orbital name"""
+def write_basis_set(path, orbitals, spins=(0,)):
+    """basis_set-NP/-SOC: index, species, centre (A), l, m (sisl convention), spin, orbital name;
+    spins (1, -1) for SOC: all the orbitals spin up, then all spin down (the order of tb-SOC.dat)"""
     with open(path, "w") as f:
         f.write("bindex aspecie ax ay az l m spin orbital\n")
-        for i, o in enumerate(orbitals):
-            l, m = QE_TO_LM.get((o["l"], o["m"]), (o["l"], o["m"]))
-            name = ORBITAL_NAME.get((l, m), "l{}m{}".format(o["l"], o["m"]))
-            f.write("{}   {}   {:.10f}   {:.10f}   {:.10f}   {}   {}   0   {}\n".format(
-                i + 1, o["species"], o["tau"][0], o["tau"][1], o["tau"][2], l, m, name))
+        i = 0
+        for spin in spins:
+            for o in orbitals:
+                l, m = QE_TO_LM.get((o["l"], o["m"]), (o["l"], o["m"]))
+                name = ORBITAL_NAME.get((l, m), "l{}m{}".format(o["l"], o["m"]))
+                i += 1
+                f.write("{}   {}   {:.10f}   {:.10f}   {:.10f}   {}   {}   {}   {}\n".format(
+                    i, o["species"], o["tau"][0], o["tau"][1], o["tau"][2], l, m, spin, name))
 
 
 ###############################################################################
@@ -704,20 +746,105 @@ def formfactors(pf, a, ff):
                 ff["name"], *grid.M, kept.min(), kept.max(), dS)
 
 
+# Fully relativistic runs: PAOFLOW's orbitals are the spinors of calc_ylmg_so (do_atwfc_proj.py), for each
+# (n, l) shell the j = l - 1/2 states and then the j = l + 1/2 states, m_j ascending (assign_jm),
+#   |j = l + 1/2, m_j> = sqrt((l + m_j + 1/2)/(2l+1)) Y(l, m_j - 1/2) up + sqrt((l - m_j + 1/2)/(2l+1)) Y(l, m_j + 1/2) dn
+#   |j = l - 1/2, m_j> = sqrt((l - m_j + 1/2)/(2l+1)) Y(l, m_j - 1/2) up - sqrt((l + m_j + 1/2)/(2l+1)) Y(l, m_j + 1/2) dn
+# with PAOFLOW's complex harmonics (calc_ylmg_complex_0) in terms of QE's real ones r_1..r_{2l+1}:
+#   Y(l, 0) = r_1, Y(l, m) = (r_{2m} + i r_{2m+1})/sqrt2, Y(l, -m) = (-1)^m (r_{2m} - i r_{2m+1})/sqrt2 (m > 0).
+# |chi_J> = sum_a C[a, J] |r_a sigma> gives H_lm = C H_J C^dagger. PAOFLOW's own j_to_lm_hamiltonian (3.0.0)
+# uses other Clebsch-Gordan signs: its bands are right, but its "lm" orbitals mix the spin between shells
+# (hoppings of ~1.7 eV in the spin-flip blocks of MoS2, against <= 0.02 eV with C).
+
+def _ylm_complex(l):
+    """PAOFLOW's complex harmonics Y(l, m), m = -l..l, as vectors over QE's real harmonics (m = 1..2l+1)"""
+    e = np.eye(2 * l + 1)
+    Y = {0: e[0].astype(complex)}
+    for m in range(1, l + 1):
+        Y[m] = (e[2 * m - 1] + 1j * e[2 * m]) / np.sqrt(2.0)
+        Y[-m] = (-1) ** m * (e[2 * m - 1] - 1j * e[2 * m]) / np.sqrt(2.0)
+    return Y
+
+
+def j_shell_matrix(l):
+    """C (2(2l+1) x 2(2l+1)): rows QE real harmonics spin up, then spin down; columns PAOFLOW's |j, m_j>"""
+    n = 2 * l + 1
+    Y = _ylm_complex(l)
+    C = np.zeros((2 * n, 2 * n), dtype=complex)
+    if l == 0:
+        C[n:, 0], C[:n, 1] = Y[0], Y[0]                   # m_j = -1/2 (down), +1/2 (up)
+        return C
+    c = 0
+    for j2 in (2 * l - 1, 2 * l + 1):
+        for mj2 in range(-j2, j2 + 1, 2):
+            mj = 0.5 * mj2
+            mu, md = int(round(mj - 0.5)), int(round(mj + 0.5))
+            if j2 == 2 * l + 1:
+                cu, cd = np.sqrt((l + mj + 0.5) / n), np.sqrt((l - mj + 0.5) / n)
+            else:
+                cu, cd = np.sqrt((l - mj + 0.5) / n), -np.sqrt((l + mj + 0.5) / n)
+            if abs(mu) <= l:
+                C[:n, c] += cu * Y[mu]
+            if abs(md) <= l:
+                C[n:, c] += cd * Y[md]
+            c += 1
+    return C
+
+
+def j_to_lm(basis):
+    """the unitary U (H_lm = U H_J U^dagger) from PAOFLOW's spinor basis records to real harmonics in spin blocks
+    (all the orbitals spin up, then the same orbitals spin down), and the lm orbitals (one spin)"""
+    blocks, orbs, i = [], [], 0
+    while i < len(basis):
+        b = basis[i]
+        l = int(b["l"])
+        if l > 3:
+            raise SystemExit("paoflow2wtb.py: l > 3 in the spinor basis")
+        blocks.append(j_shell_matrix(l))
+        for m in range(1, 2 * l + 2):
+            orbs.append({"species": b["atom"], "label": b["label"], "l": l, "m": m,
+                         "tau": np.asarray(b["tau"], dtype=float) * BOHR_A})
+        i += 2 * (2 * l + 1)                              # both j of the (n, l) shell (assign_jm)
+    n = len(orbs)
+    U = np.zeros((2 * n, 2 * n), dtype=complex)
+    o = 0
+    for C in blocks:
+        k = C.shape[0] // 2
+        cols = slice(2 * o, 2 * o + 2 * k)
+        U[o:o + k, cols] = C[:k]                         # spin up rows
+        U[n + o:n + o + k, cols] = C[k:]                 # spin down rows
+        o += k
+    if np.abs(U.conj().T @ U - np.eye(2 * n)).max() > 1e-12:
+        raise SystemExit("paoflow2wtb.py: the J -> lm matrix is not unitary")
+    return U, orbs
+
+
 def convert(pf, a, kdft):
     """rank 0: H(k) of the PAOFLOW run -> H(R) -> the files; kdft: the k-points of the DFT
     eigenvalues (Cartesian, 2 pi/alat), saved before pao_hamiltonian, which replaces arry["kpnts"]
     with the full grid when the pw.x run used symmetry (the eigenvalues stay on the IBZ)"""
     arry, attr = pf.data_controller.data_dicts()
-    if int(attr["nspin"]) != 1 or attr.get("dftSO", False):
-        raise SystemExit("paoflow2wtb.py: only unpolarized runs (nspin = 1, no spin-orbit)")
+    soc = bool(attr.get("dftSO", False))
+    if int(attr["nspin"]) != 1:
+        raise SystemExit("paoflow2wtb.py: collinear spin-polarized runs (nspin = 2) are not supported; "
+                         "unpolarized (NP) and fully relativistic (SOC) runs are")
+    kind = "SOC" if soc else "NP"
     lat = np.asarray(arry["a_vectors"]) * attr["alat"] * BOHR_A
     nk = (int(attr["nk1"]), int(attr["nk2"]), int(attr["nk3"]))
     Hk = np.asarray(arry["Hks"])[..., 0]                  # (nawf, nawf, nk1, nk2, nk3)
     nawf = Hk.shape[0]
-    orbs = [{"species": b["atom"], "label": b["label"], "l": int(b["l"]), "m": int(b["m"]),
-             "tau": np.asarray(b["tau"], dtype=float) * BOHR_A} for b in arry["basis"]]
+    if soc:
+        U, orbs = j_to_lm(arry["basis"])
+        if U.shape[0] != nawf:
+            raise SystemExit("paoflow2wtb.py: {} spinor orbitals in the basis, {} in the Hamiltonian".format(
+                U.shape[0], nawf))
+        Hk = np.einsum("ai,ij...,bj->ab...", U, Hk, U.conj(), optimize=True)
+    else:
+        orbs = [{"species": b["atom"], "label": b["label"], "l": int(b["l"]), "m": int(b["m"]),
+                 "tau": np.asarray(b["tau"], dtype=float) * BOHR_A} for b in arry["basis"]]
     tau = np.array([o["tau"] for o in orbs])
+    if soc:
+        tau = np.concatenate([tau, tau])                  # spin up block, then spin down
     box = np.fft.fftn(Hk, axes=(2, 3, 4)) / float(np.prod(nk))
     R, HR, nimg = ws_fold(box, nk, lat, tau)
 
@@ -725,12 +852,24 @@ def convert(pf, a, kdft):
     kg = np.array([np.array(i) / np.array(nk) for i in np.ndindex(*nk)])
     Hg = np.transpose(Hk, (2, 3, 4, 0, 1)).reshape(-1, nawf, nawf)
     dH = float(np.abs(hr_to_hk(R, HR, kg) - Hg).max())
+    trsym = None
+    if soc:
+        tr0 = soc_checks(R, HR)
+        if attr.get("dftMAG", False) or a.no_tr_sym:
+            why = "magnetic run" if attr.get("dftMAG", False) else "--no-tr-sym"
+            trsym = "time reversal not imposed ({})".format(why)
+        else:
+            HR, dT = tr_symmetrize(HR)
+            trsym = ("time reversal imposed: H(R) -> (H + T H T^-1)/2, T = -i sigma_y K; max change {:.2e} eV "
+                     "(PAOFLOW's model breaks it by this much)".format(dT))
     Eg = np.linalg.eigvalsh(Hg)
+    no = nonortho_model(pf, a, Hk, R, nk, lat, soc, U if soc else None, trsym is not None and "imposed" in trsym,
+                        Eg) if a.nonortho else None
     kq = np.asarray(kdft) @ np.linalg.inv(np.asarray(arry["b_vectors"]))
     Eq = np.linalg.eigvalsh(hr_to_hk(R, HR, kq))
     Edft = np.asarray(arry["my_eigsmat"])[:, :, 0].T[:, :nawf]
     eta = float(attr["shift"])
-    nocc = int(round(float(attr["nelec"]))) // 2
+    nocc = int(round(float(attr["nelec"]))) // (1 if soc else 2)
     dE = float(np.abs(Eq[:, :nocc] - Edft[:, :nocc]).max()) if 0 < nocc <= nawf else float("nan")
     gap = None
     if 0 < nocc < nawf and Eg[:, nocc].min() > Eg[:, nocc - 1].max() + 1e-3:
@@ -746,17 +885,25 @@ def convert(pf, a, kdft):
     except Exception:
         pver = "?"
     head = ("paoflow2wtb.py: PAOFLOW {}, basis {}, pthr {}, shift {:.4f} eV, {}x{}x{} grid, "
-            "minimal images").format(pver, a.configuration, attr["pthr"], eta, *nk)
-    write_w90(a.seedname + "-NP.dat", R, HR, lat, ef, head)
-    write_rdat(a.seedname + "_r.dat", tau, head)
-    tbname = tb_name("tb-NP.dat", a.format)
+            "minimal images{}").format(pver, a.configuration, attr["pthr"], eta, *nk,
+                                       ", spin-orbit (J -> lm)" if soc else "")
+    # DFT= "S" (tb-SOC, basis_set-SOC): spin blocks, all up then all down (j_to_lm); DFT= "W" (<seedname>-SOC.dat, _r.dat): the spin of each orbital alternating (orbital 1 up,
+    # orbital 1 down, ...), the order of Wannier90's spinor models, which wtb.x assumes for its spin operators
+    perm = np.arange(nawf)
+    if soc:
+        perm = np.ravel(np.column_stack([np.arange(nawf // 2), np.arange(nawf // 2, nawf)]))
+    write_w90("{}-{}.dat".format(a.seedname, kind), R, HR[:, perm][:, :, perm], lat, ef, head, kind)
+    write_rdat(a.seedname + "_r.dat", tau[perm], head)
+    tbname = tb_name("tb-{}.dat".format(kind), a.format)
+    HRs, SRs = (HR, None) if no is None else (no["HR"], no["SR"])
     if a.format == "binary":
         eye = np.eye(HR.shape[1])
-        write_tb_binary(tbname, "NP", lat, [(r @ lat, h, eye if not np.any(r) else 0 * eye) for r, h in zip(R, HR)],
-                        fermi=ef)
+        if SRs is None:
+            SRs = [eye if not np.any(r) else 0 * eye for r in R]
+        write_tb_binary(tbname, kind, lat, [(r @ lat, h, sr) for r, h, sr in zip(R, HRs, SRs)], fermi=ef)
     else:
-        write_tbnp(tbname, R, HR, lat, ef)
-    write_basis_set("basis_set-NP", orbs)
+        write_tbnp(tbname, R, HRs, lat, ef, kind, SRs)
+    write_basis_set("basis_set-" + kind, orbs, (1, -1) if soc else (0,))
     lines = [head, "save directory: {}".format(os.path.abspath(a.savedir)),
              "orbitals {}, lattice vectors {}, pairs split between images {}".format(
                  nawf, len(R), int((nimg > 1).sum())),
@@ -766,12 +913,150 @@ def convert(pf, a, kdft):
              ("grid VBM {:.4f} eV, CBM {:.4f} eV".format(*gap) if gap else "no gap on the grid")
              + ", Fermi level in the files {:.6f} eV".format(ef),
              "", "# index species shell l m x y z (A)"]
+    if no is not None:
+        lines[-2:-2] = no["lines"]
+    if soc:
+        lines[-2:] = ["before: " + l for l in tr0[:1]] + [trsym] + soc_checks(R, HR) + ["", "# index species shell l m x y z (A)  (the lm orbitals of PAOFLOW: "
+                                                  "all spin up, then the same spin down)"]
     lines += ["{:4d} {:3s} {:4s} {} {:2d} {:14.8f} {:14.8f} {:14.8f}".format(
         i + 1, o["species"], o["label"], o["l"], o["m"], *o["tau"]) for i, o in enumerate(orbs)]
     open(a.seedname + "-info.txt", "w").write("\n".join(lines) + "\n")
-    print("\n".join(lines[:7]))
-    print("wrote {0}-NP.dat {0}_r.dat (DFT= \"W\"), {1} basis_set-NP (DFT= \"S\"), "
-          "{0}-info.txt".format(a.seedname, tbname))
+    print("\n".join(lines[:7] + (no["lines"] if no is not None else []) +
+                    ([l for l in lines if "SOC check" in l or l.startswith("time reversal")] if soc else [])))
+    print("wrote {0}-{2}.dat {0}_r.dat (DFT= \"W\"), {1} basis_set-{2} (DFT= \"S\"{3}), "
+          "{0}-info.txt".format(a.seedname, tbname, kind, ", non-orthogonal PAO basis" if no is not None else ""))
+
+
+def pao_overlap_k(arry, attr, kcrys, soc):
+    """S_ij(k) = <phi_i k|phi_j k> of PAOFLOW's (non-orthogonalised) atomic Bloch sums at crystal k-points, from
+    calc_atwfc_k on the wavefunction cutoff of the pw.x run: the overlap ortho_atwfc_k uses for its Loewdin
+    orbitals; (nk, nawf, nawf)"""
+    from PAOFLOW.projection.do_atwfc_proj import calc_atwfc_k
+    bg = np.asarray(arry["b_vectors"]).T * 2.0 * np.pi / attr["alat"]      # columns b_i, 1/bohr
+    ecut = float(attr["ecutwfc"])
+    out = []
+    for k in np.atleast_2d(kcrys):
+        kb = np.asarray(k, float) @ bg.T
+        mill = gsphere(kb, bg, ecut)
+        gk = {"xk": kb, "igwx": mill.shape[1], "mill": mill, "bg": bg, "gamma_only": False}
+        atw = calc_atwfc_k(arry["basis"], gk, soc)
+        out.append(atw.conj() @ atw.T)
+    return np.array(out)
+
+
+def _sqrtm_h(S):
+    w, v = np.linalg.eigh(S)
+    if w.min() <= 0:
+        raise SystemExit("paoflow2wtb.py: the overlap of the atomic orbitals is not positive definite")
+    return (v * np.sqrt(w)) @ v.conj().T
+
+
+def nonortho_model(pf, a, Hk, R, nk, lat, soc, U, trsym, Eg):
+    """--nonortho: H(R), S(R) in PAOFLOW's pseudo-atomic orbitals (PAO) themselves.
+
+    PAOFLOW's Loewdin orbitals are |w> = |phi> S^-1/2 (ortho_atwfc_k), so the Hamiltonian in the PAO is
+    H_PAO(k) = S(k)^1/2 H(k) S(k)^1/2. WanTiBEXOS reads a real S(R): S(R) is the Fourier transform of S(k) on the
+    grid (minimal images, as H), its real part (NP), or for SOC its spin-independent real part
+    Re (S_uu + S_dd)/2 (x) 1 (PAOFLOW gives one state of each j = l + 1/2 shell the radial function of j = l - 1/2:
+    the spinor overlap has a small part outside that, printed). H_PAO is built with this same S, so that the pair
+    (H_PAO, S) has exactly the bands of PAOFLOW's model on the grid."""
+    arry, attr = pf.data_controller.data_dicts()
+    nawf, N = Hk.shape[0], int(np.prod(nk))
+    kg = np.array([np.array(i) / np.array(nk) for i in np.ndindex(*nk)])
+    Sg = pao_overlap_k(arry, attr, kg, soc)                          # (nk, nawf, nawf), J basis for SOC
+    if soc:
+        Sg = np.einsum("ai,kij,bj->kab", U, Sg, U.conj())
+    box = np.moveaxis(Sg.reshape(tuple(nk) + (nawf, nawf)), (3, 4), (0, 1))
+    RS, SR0, _ = ws_fold(np.fft.fftn(box, axes=(2, 3, 4)) / float(N), nk, lat, _tau_of(R, nawf, arry, soc))
+    _same_R(R, RS)
+    if soc:
+        n = nawf // 2
+        sp = 0.5 * (SR0[:, :n, :n] + SR0[:, n:, n:]).real
+        SR = np.zeros_like(SR0, dtype=float)
+        SR[:, :n, :n], SR[:, n:, n:] = sp, sp
+    else:
+        SR = SR0.real
+    dS = float(np.abs(SR0 - SR).max())
+    # H_PAO(k) on the grid with the model's S(k)
+    Sm = hr_to_hk(R, SR, kg)
+    Hg = np.transpose(Hk, (2, 3, 4, 0, 1)).reshape(-1, nawf, nawf)
+    Hp = np.empty_like(Hg)
+    for i in range(len(kg)):
+        r = _sqrtm_h(0.5 * (Sm[i] + Sm[i].conj().T))
+        Hp[i] = r @ Hg[i] @ r
+    box = np.moveaxis(Hp.reshape(tuple(nk) + (nawf, nawf)), (3, 4), (0, 1))
+    RH, HR, _ = ws_fold(np.fft.fftn(box, axes=(2, 3, 4)) / float(N), nk, lat, _tau_of(R, nawf, arry, soc))
+    _same_R(R, RH)
+    # checks: bands on the grid (generalized problem) = PAOFLOW's (before time reversal is imposed); S(k) off the
+    # grid against the exact overlap
+    Hm, Sm = hr_to_hk(R, HR, kg), hr_to_hk(R, SR, kg)
+    Eng = np.array([_geig(h, s) for h, s in zip(Hm, Sm)])
+    dEg = float(np.abs(Eng - Eg).max())
+    dT = 0.0
+    if soc and trsym:
+        HR, dT = tr_symmetrize(HR)
+    kr = np.random.RandomState(1).rand(4, 3) * (np.array(nk) > 1)
+    Sx = pao_overlap_k(arry, attr, kr, soc)
+    if soc:
+        Sx = np.einsum("ai,kij,bj->kab", U, Sx, U.conj())
+    dSk = float(np.abs(hr_to_hk(R, SR, kr) - Sx).max())
+    lines = ["non-orthogonal PAO model (--nonortho, tb file): max |E(H_PAO, S) - E(PAOFLOW)| on the grid {:.2e} eV".format(dEg),
+             "non-orthogonal PAO model: S(R) from the grid, max |S(k) - exact S(k)| at 4 k-points off the grid {:.2e}; "
+             "dropped part of S(R) (imaginary{}) {:.2e}".format(dSk, ", spin-dependent" if soc else "", dS),
+             "non-orthogonal PAO model: {}S_ii(0) {:.4f}-{:.4f}{}".format(
+                 "" if soc else "max |Im H_PAO(R)| {:.2e} eV, ".format(float(np.abs(HR.imag).max())),
+                 float(np.diag(SR[_r0(R)]).min()), float(np.diag(SR[_r0(R)]).max()),
+                 ", time reversal imposed (max change {:.2e} eV)".format(dT) if soc and trsym else "")]
+    return {"HR": HR, "SR": SR, "lines": lines}
+
+
+def _r0(R):
+    return int(np.nonzero(~np.any(R, axis=1))[0][0])
+
+
+def _geig(h, s):
+    L = np.linalg.cholesky(0.5 * (s + s.conj().T))
+    Li = np.linalg.inv(L)
+    return np.linalg.eigvalsh(Li @ h @ Li.conj().T)
+
+
+def _tau_of(R, nawf, arry, soc):
+    """the orbital centres (A) of the model, as in convert"""
+    if soc:
+        _, orbs = j_to_lm(arry["basis"])
+        t = np.array([o["tau"] for o in orbs])
+        return np.concatenate([t, t])
+    return np.array([np.asarray(b["tau"], float) * BOHR_A for b in arry["basis"]])
+
+
+def _same_R(R, R2):
+    if R.shape != R2.shape or np.any(R != R2):
+        raise SystemExit("paoflow2wtb.py: the lattice vectors of S(R) differ from those of H(R)")
+
+
+def tr_symmetrize(HR):
+    """H -> (H + T H T^-1)/2 with T = -i sigma_y K on real orbitals in spin blocks (all up, then all down):
+    (T H T^-1)_uu = H_dd*, _dd = H_uu*, _ud = -H_du*, _du = -H_ud*, at the same R; (H, max change)"""
+    n = HR.shape[1] // 2
+    T = np.empty_like(HR)
+    T[:, :n, :n], T[:, n:, n:] = HR[:, n:, n:].conj(), HR[:, :n, :n].conj()
+    T[:, :n, n:], T[:, n:, :n] = -HR[:, n:, :n].conj(), -HR[:, :n, n:].conj()
+    Hs = 0.5 * (HR + T)
+    return Hs, float(np.abs(Hs - HR).max())
+
+
+def soc_checks(R, HR):
+    """checks of the spin blocks of the SOC model (lm basis, all up then all down): time reversal
+    H_dd(R) = H_uu(R)*, H_du(R) = -H_ud(R)* (real orbitals, T = -i sigma_y K) and hermiticity H(-R) = H(R)^dagger"""
+    n = HR.shape[1] // 2
+    idx = {tuple(r): i for i, r in enumerate(R)}
+    uu, dd, ud, du = HR[:, :n, :n], HR[:, n:, n:], HR[:, :n, n:], HR[:, n:, :n]
+    t1 = float(np.abs(dd - uu.conj()).max())
+    t2 = float(np.abs(du + ud.conj()).max())
+    herm = max(float(np.abs(HR[idx[tuple(-r)]] - HR[i].conj().T).max()) for i, r in enumerate(R) if tuple(-r) in idx)
+    return ["SOC check, time reversal: max |H_dd(R) - H_uu(R)*| {:.2e} eV, max |H_du(R) + H_ud(R)*| {:.2e} eV".format(t1, t2),
+            "SOC check, hermiticity: max |H(-R) - H(R)^dagger| {:.2e} eV".format(herm),
+            "SOC check, size of the spin-flip blocks: max |H_ud| {:.4f} eV".format(float(np.abs(ud).max()))]
 
 
 def main():
@@ -779,6 +1064,7 @@ def main():
         description="Quantum ESPRESSO + PAOFLOW -> WanTiBEXOS input: projects the pw.x run onto atomic orbitals "
                     "with PAOFLOW and writes the orthogonal (Loewdin) model <seedname>-NP.dat (DFT= \"W\"), the "
                     "non-orthogonal tb-NP.dat with S(R) (DFT= \"S\"), basis_set-NP, the position matrix "
+                    "(-SOC instead of -NP for a fully relativistic run: noncolin + lspinorb), "
                     "<seedname>_r.dat and <seedname>-info.txt; optionally the form factors. Run with mpirun in the "
                     "environment of PAOFLOW (module paoflow-3.0.0).",
         epilog="Example: mpirun -np 8 python paoflow2wtb.py si.save --npool 8 --efermi 6.2")
@@ -796,7 +1082,7 @@ def main():
                     help="number of k-point pools of the PAOFLOW run (MPI parallelization over k) [1]")
     ap.add_argument("--formfactor", action="store_true",
                     help="also write <seedname>_ff.bin, the form factors <m,0|exp(iQ.r)|n,R> of the Loewdin orbitals "
-                         "(BSE_FF_FILE; needs --mesh)")
+                         "(BSE_FF_FILE; needs --mesh; unpolarized runs only)")
     ap.add_argument("--mesh", type=int, nargs=3, default=None, metavar=("NGX", "NGY", "NGZ"),
                     help="--formfactor: the k-point mesh of the BSE (required)")
     ap.add_argument("--ff-ecut", type=float, default=100.0, help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV [100]")
@@ -806,10 +1092,20 @@ def main():
                     help="--formfactor: norm left outside the radius of each Loewdin orbital [1e-3] (the box-state bases: "
                          "1e-1 for standard, 3e-2 for extended, see README)")
     ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
-    ap.add_argument("--format", choices=("text", "binary"), default="text", help="DFT= S file tb-NP: " + FORMAT_HELP)
+    ap.add_argument("--format", choices=("text", "binary"), default="text", help="DFT= S file tb-NP/tb-SOC: " + FORMAT_HELP)
+    ap.add_argument("--nonortho", action="store_true",
+                    help="write the DFT= S file tb-<TYPE> in PAOFLOW's pseudo-atomic orbitals themselves: "
+                         "H_PAO(k) = S^1/2 H S^1/2 and the overlap S(R) of the atomic orbitals, instead of the "
+                         "Loewdin orbitals with S = 1 (the DFT= W file stays orthogonal; not with --formfactor)")
+    ap.add_argument("--no-tr-sym", action="store_true",
+                    help="spin-orbit runs: keep PAOFLOW's H(R) as it is, without imposing time reversal (by default "
+                         "H -> (H + T H T^-1)/2 for a non-magnetic run: PAOFLOW's projected model breaks the Kramers "
+                         "degeneracy by some meV)")
     a = ap.parse_args()
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")
+    if a.formfactor and a.nonortho:
+        ap.error("--formfactor gives the form factors of the Loewdin orbitals, not of the PAO of --nonortho")
 
     from mpi4py import MPI
     comm = MPI.COMM_WORLD
@@ -830,6 +1126,8 @@ def main():
         pf.projectability(pthr=a.pthr, shift=a.shift if a.shift == "auto" else float(a.shift))
         kdft = np.array(pf.data_controller.data_dicts()[0]["kpnts"]) if comm.Get_rank() == 0 else None
         pf.pao_hamiltonian(shift_type=a.shift_type)
+        if pf.data_controller.data_dicts()[1].get("dftSO", False) and a.formfactor:
+            raise SystemExit("paoflow2wtb.py: --formfactor is not available for spin-orbit runs")
         if comm.Get_rank() == 0:
             convert(pf, a, kdft)
             if ff is not None:

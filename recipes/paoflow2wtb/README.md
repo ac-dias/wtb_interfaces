@@ -1,6 +1,6 @@
 # Recipe: Quantum ESPRESSO + PAOFLOW → WanTiBEXOS (MoS₂ monolayer, PBE + spin-orbit coupling)
 
-> **Status:** inputs only, not run yet. The expected outputs and the comparison with the bands of the code itself will be added after the validation run.
+> **Status:** validated. bands of `wtb.x` from `tb-SOC.dat` against pw.x at the 300 k-points of Γ–M–K–Γ: 0.0098 eV in the valence within 3 eV of the VBM, 0.025 eV in the lowest two conduction bands; splitting of the top valence band at K 0.1460 eV and gap 1.7119 eV in both (`bands_compare.png`).
 
 PAOFLOW projects the Kohn-Sham states of a pw.x run onto pseudo-atomic orbitals and builds a
 tight-binding Hamiltonian from the well-projected states. With a **fully relativistic** pw.x run
@@ -8,8 +8,10 @@ tight-binding Hamiltonian from the well-projected states. With a **fully relativ
 `j_to_lm_hamiltonian` rotates the Hamiltonian to real harmonics in spin blocks (all up, then all down), the
 layout of the WanTiBEXOS SOC files. `paoflow2wtb.py` runs PAOFLOW and writes the model.
 
-> The SOC path of `paoflow2wtb.py` (fully relativistic run → `j_to_lm_hamiltonian` → type SOC) is being
-> added together with this recipe; the NP path is validated.
+> `paoflow2wtb.py` does the J → lm rotation itself, with the matrix of the spinors PAOFLOW builds
+> (`calc_ylmg_so`): PAOFLOW's own `j_to_lm_hamiltonian` (3.0.0) has other Clebsch–Gordan signs, and its
+> orbitals mix the spin between shells. It also imposes time reversal (`--no-tr-sym` to keep PAOFLOW's model,
+> whose Kramers pairs are split by a few meV).
 
 MoS₂ monolayer: a = 3.16 Å, S at ±1.586 Å from the Mo plane, 20 Å of vacuum (the same structure in every recipe).
 
@@ -20,7 +22,9 @@ MoS₂ monolayer: a = 3.16 Å, S at ±1.586 Å from the Mo plane, 20 Å of vacuu
 | `qe/scf.in` | pw.x SCF: PBE, non-collinear with SOC, FR pslibrary pseudopotentials, k 12×12×1 |
 | `qe/nscf.in` | pw.x non-SCF on the full 12×12×1 grid (`nosym`, `noinv`), 60 bands |
 | `qe/pseudo/` | the fully relativistic pslibrary pseudopotentials (see its README) |
-| `qe/run_qe_paoflow.pbs` | runs pw.x, then PAOFLOW + the converter |
+| `qe/run_qe_paoflow.pbs` | runs pw.x, then PAOFLOW + the converter, WanTiBEXOS and the comparison |
+| `compare_bands.py` | writes the pw.x `bands` input on the k-points of the `wtb.x` path and compares the two |
+| `bands_compare.png` | the result: pw.x (grey) and `wtb.x` (red) |
 | `out-interface/`, `wtb/` | converter outputs; WanTiBEXOS input and k path |
 
 ## Requirements
@@ -62,6 +66,22 @@ wtb.x < input.dat
 `wtb/input.dat` reads `tb-SOC.dat` with `DFT= S` and `wtb/kpoints.dat` is the path Γ–M–K–Γ (the file
 lists the segments as pairs of points: start and end). The bands land in `wtb/out/`.
 
+### Step 4: compare with pw.x
+
+```bash
+python compare_bands.py kpoints        # qe/bands.in on the k-points of the wtb.x path
+cd qe && rm -rf tmp_bands && mkdir tmp_bands && cp -r tmp/mos2.save tmp_bands/ \
+      && mpirun -np 16 pw.x -nk 4 -in bands.in > bands.out && cd ..
+python compare_bands.py compare        # numbers and bands_compare.png
+```
+
+The `bands` run works on a copy of the save directory, so the one PAOFLOW read stays as it was. Expected:
+valence within 0.01 eV of pw.x, splitting at K 0.1460 eV, gap 1.7119 eV. The flat bands at ≈ 2.9 eV in the
+figure are PAOFLOW's shift: the states it does not project well are moved to that energy.
+
+The non-orthogonal form of the model (the pseudo-atomic orbitals with their overlap S(R)) is written with
+`--nonortho`; `tb-SOC.dat` then has S(R) ≠ 1 and is read in the same way.
+
 ## Interface options
 
 All the options of the converter, as printed by its `--help` (the converter is the `.py` file of this recipe; the defaults are in brackets).
@@ -80,13 +100,15 @@ Runs with the Python of PAOFLOW, with `mpirun` for PAOFLOW's MPI parallelism.
 | `--efermi` | EFERMI | Fermi level in eV written in the files [midgap on the k grid for an insulator, else 0; energies are relative to the Fermi level of the pw.x run] |
 | `--seedname` | SEEDNAME | prefix of the DFT= "W" files [paoflow] |
 | `--npool` | NPOOL | number of k-point pools of the PAOFLOW run (MPI parallelization over k) [1] |
-| `--formfactor` | — | also write &lt;seedname&gt;_ff.bin, the form factors &lt;m,0\|exp(iQ.r)\|n,R&gt; of the Loewdin orbitals (BSE_FF_FILE; needs --mesh) |
+| `--formfactor` | — | also write &lt;seedname&gt;_ff.bin, the form factors &lt;m,0\|exp(iQ.r)\|n,R&gt; of the Loewdin orbitals (BSE_FF_FILE; needs --mesh; unpolarized runs only) |
 | `--mesh` | NGX NGY NGZ | --formfactor: the k-point mesh of the BSE (required) |
 | `--ff-ecut` | FF_ECUT | --formfactor: exchange term up to hbar^2 G^2/2m &lt;= this, eV [100] |
 | `--ff-spacing` | FF_SPACING | --formfactor: real-space grid spacing, A [the FFT grid of the pw.x cutoff] |
 | `--ff-tail` | FF_TAIL | --formfactor: norm left outside the radius of each Loewdin orbital [1e-3] (the box-state bases: 1e-1 for standard, 3e-2 for extended, see README) |
 | `--yes` | — | --formfactor: write the file even when it exceeds 1 GB |
-| `--format` | text\|binary | DFT= S file tb-NP: layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
+| `--format` | text\|binary | DFT= S file tb-NP/tb-SOC: layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
+| `--nonortho` | — | write the DFT= S file tb-&lt;TYPE&gt; in PAOFLOW's pseudo-atomic orbitals themselves: H_PAO(k) = S^1/2 H S^1/2 and the overlap S(R) of the atomic orbitals, instead of the Loewdin orbitals with S = 1 (the DFT= W file stays orthogonal; not with --formfactor) |
+| `--no-tr-sym` | — | spin-orbit runs: keep PAOFLOW's H(R) as it is, without imposing time reversal (by default H -&gt; (H + T H T^-1)/2 for a non-magnetic run: PAOFLOW's projected model breaks the Kramers degeneracy by some meV) |
 
 ## Reference
 

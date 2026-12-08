@@ -72,14 +72,14 @@ models (Wannier90, PAOFLOW-W) are text only: WanTiBEXOS has no binary layout for
 | [`gpaw2wtb.py`](source/gpaw2wtb.py) | GPAW (LCAO) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`turbomole2wtb.py`](source/turbomole2wtb.py) | Turbomole (riper) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`yaehmop2wtb.py`](source/yaehmop2wtb.py) | YAeHMOP (extended Hückel) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
-| [`paoflow2wtb.py`](source/paoflow2wtb.py) | Quantum ESPRESSO + PAOFLOW | W and S | ✓ | — | in progress | centres | ✓ |
+| [`paoflow2wtb.py`](source/paoflow2wtb.py) | Quantum ESPRESSO + PAOFLOW | W and S | ✓ | — | ✓ | centres | ✓ ⁶ |
 | [`wannier2wtb.py`](source/wannier2wtb.py) | Wannier90 | W | ✓ | ✓ | ✓ | Wannier90's own | ✓ ⁵ |
 | [`phonopy2wtb.py`](source/phonopy2wtb.py) | phonopy | W (ω²) | phonons | — | — | — | — |
 
 ¹ with the FHI-aims patch of this repository (`patches/fhi-aims`), `--realspace` route. ² post-SCF, spin-orbit part of the effective
 core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB+ from the `SpinOrbit` block.
 ⁴ exact with the basis functions of the Slater-Koster set; an approximate position matrix without them.
-⁵ real Wannier functions (no spinors).
+⁵ real Wannier functions (no spinors). ⁶ unpolarized runs only.
 
 ## Interfaces in detail
 
@@ -241,8 +241,17 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
 - Runs PAOFLOW on a pw.x save directory (projection on pseudo-atomic orbitals, projectability filter, Löwdin
   orthogonalization) and writes the model both as `DFT= W` and as `DFT= S` (S = 1), plus the orbital centres as
   the position matrix and the form factors of the Löwdin orbitals.
-- **Limitations:** NP only for now (the SOC route, from a fully relativistic pw.x run through PAOFLOW's
-  `j_to_lm_hamiltonian`, is in progress); runs in the environment of PAOFLOW (its own MPI).
+- **SOC:** from a fully relativistic pw.x run (`noncolin`, `lspinorb`, FR pseudopotentials) the interface rotates
+  PAOFLOW's |j, m_j⟩ spinors to real harmonics × spin (s, p, d, f) with the matrix of the spinors PAOFLOW builds,
+  and writes `<seed>-SOC.dat`, `tb-SOC.dat` and `basis_set-SOC`. PAOFLOW's own `j_to_lm_hamiltonian` (3.0.0) is not
+  used: its Clebsch–Gordan signs do not match those spinors, so its orbitals mix the spin between shells. Time
+  reversal is imposed for non-magnetic runs (`--no-tr-sym` keeps PAOFLOW's model, which splits Kramers pairs by
+  a few meV).
+- **Non-orthogonal model (`--nonortho`):** PAOFLOW's model is in the Löwdin orbitals |w⟩ = |φ⟩S^{−½} of its
+  pseudo-atomic orbitals; with `--nonortho` the `DFT= S` file holds it in the pseudo-atomic orbitals themselves,
+  H_PAO(k) = S^½ H S^½, with their overlap S(R). Same bands on the k grid; the `DFT= W` file stays orthogonal.
+- **Limitations:** no collinear spin polarization (nspin = 2); form factors for NP and the Löwdin model only; runs
+  in the environment of PAOFLOW (its own MPI).
 
 ### Wannier90 — `wannier2wtb.py`
 

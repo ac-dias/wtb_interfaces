@@ -137,7 +137,7 @@ cd qe && qsub run_qe_paoflow.pbs      # pw.x scf + nscf (full grid), then PAOFLO
 #   python3 paoflow2wtb.py ../qe/tmp/mos2.save    (inside the job, PAOFLOW's environment)
 ```
 
-Outputs: `paoflow-<TYPE>.dat` (`DFT= W`), `tb-<TYPE>.dat` + `basis_set-<TYPE>` (`DFT= S`), `paoflow_r.dat`, `paoflow-info.txt`. The recipe is set up for the fully relativistic run; the SOC path of the converter is in progress (NP validated).
+Outputs: `paoflow-<TYPE>.dat` (`DFT= W`), `tb-<TYPE>.dat` + `basis_set-<TYPE>` (`DFT= S`), `paoflow_r.dat`, `paoflow-info.txt` (fully relativistic run: `<TYPE>` = SOC). Validated: bands of `wtb.x` from `tb-SOC.dat` against pw.x at the 300 k-points of Γ–M–K–Γ: 0.0098 eV in the valence within 3 eV of the VBM, 0.025 eV in the lowest two conduction bands; splitting of the top valence band at K 0.1460 eV and gap 1.7119 eV in both (`bands_compare.png`).
 
 ## Quantum ESPRESSO + Wannier90 (`recipes/wannier2wtb`, PBE+SOC)
 

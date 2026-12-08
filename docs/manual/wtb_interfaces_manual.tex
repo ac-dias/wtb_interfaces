@@ -141,7 +141,7 @@ script & code & model & NP & SP & \soc & $\br$ matrix & form factors & route to 
 \file{gpaw2wtb.py}      & GPAW (LCAO)          & S   & \checkmark & \checkmark & \checkmark$^e$ & \checkmark & \checkmark & $H(\bk)$ FT\\
 \file{turbomole2wtb.py} & Turbomole (riper)   & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & orbitals $\to H(\bk)$ FT\\
 \file{yaehmop2wtb.py}   & YAeHMOP              & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & $H(\bk)$ FT\\
-\file{paoflow2wtb.py}   & QE + PAOFLOW         & W, S& \checkmark & ---        & in progress & centres & \checkmark & $H(\bk)$ FT\\
+\file{paoflow2wtb.py}   & QE + PAOFLOW         & W, S& \checkmark & ---        & \checkmark & centres & \checkmark$^f$ & $H(\bk)$ FT\\
 \file{wannier2wtb.py}   & Wannier90            & W   & \checkmark & \checkmark & \checkmark & Wannier90's & \checkmark & real space\\
 \file{phonopy2wtb.py}   & phonopy              & W   & \multicolumn{3}{c}{phonons ($\omega^2$)} & --- & --- & real space\\
 \bottomrule
@@ -152,6 +152,7 @@ $^b$ post-SCF \soc{} of the effective core potentials, \file{crystal2wtb-soc.py}
 $^c$ on-site \soc{} of DFTB+, rebuilt from the \code{SpinOrbit} block.
 $^d$ needs the basis functions of the Slater--Koster set (\code{-{}-wfc}); approximate position matrix without them.
 $^e$ \soc{} of the PAW spheres on the LCAO basis (\code{-{}-soc}).
+$^f$ unpolarized runs only.
 Model S: non-orthogonal basis ($H$ and $S$, WanTiBEXOS \code{DFT= S}); W: orthogonal basis (\code{DFT= W}).}
 
 % ==================================================================
@@ -920,6 +921,7 @@ forms WanTiBEXOS reads:
   \item \file{<seed>-NP.dat}: orthogonal (L\"owdin) basis, \code{DFT= W};
   \item \file{tb-NP.dat} with \file{basis\_set-NP}: \code{DFT= S} with $S(\bR)=\delta_{\bR0}\,\mathbb 1$;
 \end{itemize}
+(\file{-SOC} in place of \file{-NP} for a fully relativistic run)
 plus \file{<seed>\_r.dat} (the orbital centres on the diagonal of $\bR=0$) and \file{<seed>-info.txt}
 (projectability and checks).
 
@@ -931,10 +933,42 @@ plus \file{<seed>\_r.dat} (the orbital centres on the diagonal of $\bR=0$) and \
         \code{extended} (PAOFLOW's BASIS library).
   \item Runs in PAOFLOW's environment (own MPI); \code{-{}-npool} parallelizes over k.
   \item Orbitals in QE's numbering, named as in Sec.~\ref{sec:lm}.
-  \item \soc: in progress (fully relativistic pw.x run, PAOFLOW's \code{j\_to\_lm\_hamiltonian}, spin blocks).
+  \item \soc{} (fully relativistic pw.x run: \code{noncolin}, \code{lspinorb}, FR pseudopotentials; detected from the
+        XML). PAOFLOW's orbitals are then the spinors $|j,m_j\rangle$ of \code{calc\_ylmg\_so}: for each $(n,l)$ shell the
+        $j=l-\frac12$ and then the $j=l+\frac12$ states, $m_j$ ascending, built from PAOFLOW's complex harmonics
+        $Y_{l0}=r_1$, $Y_{lm}=(r_{2m}+ir_{2m+1})/\sqrt2$, $Y_{l,-m}=(-1)^m(r_{2m}-ir_{2m+1})/\sqrt2$ over QE's real
+        harmonics $r$. With $|\chi_J\rangle=\sum_a C_{aJ}|r_a\sigma\rangle$ the interface writes $H_{lm}=CH_JC^\dagger$ in
+        spin blocks (all orbitals $\uparrow$, then all $\downarrow$), s to f shells. PAOFLOW's own
+        \code{j\_to\_lm\_hamiltonian} (3.0.0) is \emph{not} used: its Clebsch--Gordan signs differ from those spinors, and
+        its ``lm'' orbitals mix the spin between shells (MoS$_2$: spin-flip hoppings of 1.7~eV between Mo s and S
+        p; $\le 0.02$~eV off site with $C$). The bands are the same either way; the spin character is not.
+  \item Time reversal: PAOFLOW's projected model splits the Kramers pairs by a few meV (8~meV in MoS$_2$). For a
+        non-magnetic run the interface imposes it, $H(\bR)\to\frac12(H+THT^{-1})$ with $T=-i\sigma_yK$ (real orbitals:
+        $H_{\uparrow\uparrow}\leftrightarrow H_{\downarrow\downarrow}^*$, $H_{\uparrow\downarrow}\leftrightarrow
+        -H_{\downarrow\uparrow}^*$), and prints the change; \code{-{}-no-tr-sym} keeps the model as it is.
+  \item Order of the \soc{} files: \file{tb-SOC.dat} (\code{DFT= S}) and \file{basis\_set-SOC} keep the spin blocks;
+        \file{<seed>-SOC.dat} and \file{<seed>\_r.dat} (\code{DFT= W}) alternate the spin of each orbital (orbital 1
+        $\uparrow$, orbital 1 $\downarrow$, \dots), the order of Wannier90's spinor models, which \file{wtb.x} assumes
+        for \code{DFT= W} in its spin operators.
+  \item \code{-{}-nonortho}: PAOFLOW's model is in the L\"owdin orbitals $|w\rangle=|\phi\rangle S^{-1/2}$ of its
+        pseudo-atomic orbitals $|\phi\rangle$, $S_{ij}(\bk)=\langle\phi_{i\bk}|\phi_{j\bk}\rangle$
+        (\code{ortho\_atwfc\_k}). With \code{-{}-nonortho} the \code{DFT= S} file holds the model in the PAO
+        themselves: $H_{\rm PAO}(\bk)=S^{1/2}H(\bk)S^{1/2}$ and the overlap $S(\bR)$ of the PAO (Fourier transform of
+        $S(\bk)$ from \code{calc\_atwfc\_k} on the grid, minimal images as $H$). WanTiBEXOS reads a real $S$: its real
+        part, and for \soc{} its spin-independent part $\mathrm{Re}\,\frac12(S_{\uparrow\uparrow}+S_{\downarrow\downarrow})
+        \otimes\mathbb 1$ (PAOFLOW gives one state of each $j=l+\frac12$ shell the radial function of $j=l-\frac12$;
+        the dropped part, $5\times10^{-3}$ in MoS$_2$, is printed); $H_{\rm PAO}$ is built with that same $S$, so the
+        bands on the grid are PAOFLOW's ($10^{-13}$~eV). Off the grid the PAO model interpolates differently: in
+        MoS$_2$ the valence is closer to pw.x (0.021 against 0.036~eV with the L\"owdin model). The \code{DFT= W} file
+        stays orthogonal; no form factors with \code{-{}-nonortho}.
+  \item Not available: collinear spin polarization (\code{nspin = 2}); form factors of a \soc{} run.
 \end{itemize}
 
-\textbf{Validation.} Si: $H(\bk)$ equal to PAOFLOW's and bands equal to pw.x's.
+\textbf{Validation.} Si: $H(\bk)$ equal to PAOFLOW's and bands equal to pw.x's. MoS$_2$ fully relativistic
+(pslibrary FR, $6\times6\times1$): bands of \file{tb-SOC.dat} and \file{<seed>-SOC.dat} equal ($10^{-13}$~eV); against
+pw.x on $\Gamma$--M--K--$\Gamma$ (off the grid) 0.036~eV in the valence, splitting of the top valence band at K
+0.1460~eV in both, gap 1.7106~eV in both; Kramers pairs exact; Mo 4p on-site
+$H_{\uparrow\uparrow}=\frac{\xi}{2}L_z$ with $\xi=1.71$~eV and spin $\uparrow$ along $+z$.
 
 \options{paoflow2wtb}
 
@@ -1479,8 +1513,7 @@ cd qe && qsub run_qe_paoflow.pbs      # pw.x scf + nscf (full grid), then PAOFLO
 #   python3 paoflow2wtb.py ../qe/tmp/mos2.save    (inside the job, PAOFLOW's environment)
 \end{shell}
 Outputs: \file{paoflow-<TYPE>.dat} (\code{DFT= W}), \file{tb-<TYPE>.dat} + \file{basis\_set-<TYPE>} (\code{DFT= S}),
-\file{paoflow\_r.dat}, \file{paoflow-info.txt}. The recipe is set up for the fully relativistic run; the \soc{} path of the
-converter is in progress (NP validated).
+\file{paoflow\_r.dat}, \file{paoflow-info.txt} (fully relativistic run: \file{<TYPE>} = SOC). Validated: bands of \file{wtb.x} from \file{tb-SOC.dat} against pw.x at the 300 k-points of $\Gamma$--M--K--$\Gamma$: 0.0098~eV in the valence within 3~eV of the VBM, 0.025~eV in the lowest two conduction bands; splitting of the top valence band at K 0.1460~eV and gap 1.7119~eV in both (\file{bands\_compare.png}).
 
 \subsection{Quantum ESPRESSO + Wannier90 (\file{recipes/wannier2wtb}, PBE+\soc)}
 \begin{shell}

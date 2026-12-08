@@ -10,10 +10,12 @@
 | `--efermi` | `EFERMI` | Fermi level in eV written in the files [midgap on the k grid for an insulator, else 0; energies are relative to the Fermi level of the pw.x run] |
 | `--seedname` | `SEEDNAME` | prefix of the DFT= "W" files [paoflow] |
 | `--npool` | `NPOOL` | number of k-point pools of the PAOFLOW run (MPI parallelization over k) [1] |
-| `--formfactor` | — | also write &lt;seedname&gt;_ff.bin, the form factors &lt;m,0\|exp(iQ.r)\|n,R&gt; of the Loewdin orbitals (BSE_FF_FILE; needs `--mesh`) |
+| `--formfactor` | — | also write &lt;seedname&gt;_ff.bin, the form factors &lt;m,0\|exp(iQ.r)\|n,R&gt; of the Loewdin orbitals (BSE_FF_FILE; needs `--mesh`; unpolarized runs only) |
 | `--mesh` | `NGX NGY NGZ` | `--formfactor`: the k-point mesh of the BSE (required) |
 | `--ff-ecut` | `FF_ECUT` | `--formfactor`: exchange term up to hbar^2 G^2/2m &lt;= this, eV [100] |
 | `--ff-spacing` | `FF_SPACING` | `--formfactor`: real-space grid spacing, A [the FFT grid of the pw.x cutoff] |
 | `--ff-tail` | `FF_TAIL` | `--formfactor`: norm left outside the radius of each Loewdin orbital [1e-3] (the box-state bases: 1e-1 for standard, 3e-2 for extended, see README) |
 | `--yes` | — | `--formfactor`: write the file even when it exceeds 1 GB |
-| `--format` | `text|binary` | DFT= S file tb-NP: layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
+| `--format` | `text|binary` | DFT= S file tb-NP/tb-SOC: layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
+| `--nonortho` | — | write the DFT= S file tb-&lt;TYPE&gt; in PAOFLOW's pseudo-atomic orbitals themselves: H_PAO(k) = S^1/2 H S^1/2 and the overlap S(R) of the atomic orbitals, instead of the Loewdin orbitals with S = 1 (the DFT= W file stays orthogonal; not with `--formfactor`) |
+| `--no-tr-sym` | — | spin-orbit runs: keep PAOFLOW's H(R) as it is, without imposing time reversal (by default H -&gt; (H + T H T^-1)/2 for a non-magnetic run: PAOFLOW's projected model breaks the Kramers degeneracy by some meV) |
