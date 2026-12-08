@@ -167,9 +167,13 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
 
 - Reads the `.scfout` (`HS.fileout on`, OpenMX 3.9/4.0), including the spin-orbit blocks of non-collinear runs.
 - Position matrix from OpenMX's `OLPpo`; form factors from the radial functions of the `.pao` files.
-- **Limitations:** orbital optimization (`Orbital.Opt`) and g shells are not supported for the basis file and
-  the form factors.
-- **Validated:** bands equal to OpenMX's within ~1e-8 eV (NP, SP and SOC).
+- Orbital optimization (`orbitalOpt.Method`, bases such as `Mo7.0-s3>2p2>1`): the H is in the contracted orbitals.
+  OpenMX keeps only an orthonormalized combination of them (`.oopt`, or the `.pao` files of `CntOrb.fileout on`),
+  so for the form factors the interface fits the matrix that takes it back to the basis of the `.scfout` to OpenMX's
+  overlap.
+- **Limitations:** g shells are not supported for the basis file and the form factors.
+- **Validated:** bands equal to OpenMX's within ~1e-8 eV (NP, SP and SOC); with orbital optimization, H and form
+  factors equal to those of a rerun with the optimized orbitals as primitive basis (7e-5 eV, 1.5e-5).
 
 ### ABACUS — `abacus2wtb.py`
 

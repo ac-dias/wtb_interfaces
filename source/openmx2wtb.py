@@ -44,8 +44,9 @@ Cartesian sign (no Condon-Shortley phase):
   f: f5z3-3zr2 f5xz2-xr2 f5yz2-yr2 fz(x2-y2) fxyz fx(x2-3y2) fy(3x2-y2)
 basis_set-* names them in the (l, m) convention of sisl (m = -l..l). The H is
 left in OpenMX's order. g shells (l = 4) are not named: basis_set-* is not
-written then. With orbital optimization (Orbital.Opt) the H is in the
-contracted basis; if the orbital count of the basis strings differs from the
+written then. With orbital optimization (orbitalOpt.Method, basis strings
+such as Mo7.0-s3>2p2>1) the H is in the contracted orbitals, named by the
+contracted counts; if the orbital count of the basis strings differs from the
 one of the .scfout, basis_set-* is not written either.
 
 --rmatrix: X_ij(R) = <i,0| r |j,R>, absolute coordinates in the frame of
@@ -64,7 +65,13 @@ cubic spline in r, zero beyond radial.cutoff.pao) times the real harmonics AF.
 The .pao files come from DATA.PATH of the input (relative to the .scfout),
 else $OPENMX_DATA, or --pao-dir. F(R; 0) is the overlap, compared with
 OpenMX's S(R) (computed by OpenMX in Fourier space, an independent check).
-Not with orbital optimization (Orbital.Opt: contracted orbitals).
+With orbital optimization OpenMX does not keep the contraction coefficients of
+the .scfout's basis, only those of an orthonormalized combination of the same
+contracted orbitals (<Species>_<atom>.pao of CntOrb.fileout on, 15 digits, else
+<System.Name>.oopt, 5 digits; in the folder of the .scfout): the form factors
+are computed with them and taken to the basis of the .scfout by the matrix T
+fitted to OpenMX's overlap (S = T S' T^T; see the comment above
+read_contraction). Its residual is printed.
 
 Needs numpy (and scipy for --formfactor).
 """
@@ -178,7 +185,7 @@ def read_scfout(path):
              for b, c in zip(natn[a], ncn[a])]
     return dict(natom=natom, spinp=spinp, tno=tno, cell=tv, xyz=xyz, pairs=pairs, Hks=Hks,
                 iHks=iHks, OLP=OLP, OLPpo=OLPpo, chemp=float(d[0]), etemp=float(d[1]), nelec=float(d[8]),
-                input="\n".join(text), dir=str(Path(path).resolve().parent))
+                input="\n".join(text), dir=str(Path(path).resolve().parent), stem=Path(path).stem)
 
 
 def real_space(sc, e0):
@@ -562,21 +569,36 @@ def ylm_openmx(l, u):
     raise SystemExit(f"--formfactor: l = {l} shells are not supported")
 
 
-class Species:
-    """the basis orbitals of one species (Angstrom units): radial functions of its .pao
-    (the first mul of each l, as OpenMX takes them) times OpenMX's real harmonics"""
+def parse_basis(basis):
+    """[(l, primitive count, contracted count)] of a basis string: Mo7.0-s2p1d1, or with orbital
+    optimization Mo7.0-s3>2p2>1 (primitive>contracted, SpeciesString2int in Input_std.c); None
+    when not understood"""
+    m = re.search(r"-((?:[spdfg]\d+(?:>\d+)?)+)$", basis)
+    if not m:
+        return None
+    return [(SHELL_L[c], int(n), int(k) if k else int(n))
+            for c, n, k in re.findall(r"([spdfg])(\d+)(?:>(\d+))?", m.group(1))]
 
-    def __init__(self, pao, shells):
+
+class Species:
+    """the basis orbitals of one atom (Angstrom units): radial functions of its .pao (the first
+    ones of each l, as OpenMX takes them; with orbital optimization the contractions
+    sum_p C[l][k, p] R_l,p) times OpenMX's real harmonics"""
+
+    def __init__(self, pao, shells, coef=None):
         from scipy.interpolate import CubicSpline
         r, rad, rc = read_pao(pao)
         self.rc = rc * BOHR
         self.r0 = r[0] * BOHR
         self.parts = []                                   # (l, spline of R_l(r) in A^-3/2)
-        for l, mul in sorted(shells):
-            if l not in rad or mul > len(rad[l]):
-                raise SystemExit(f"{pao}: no {mul} radial functions for l = {l}")
-            for k in range(mul):
-                self.parts.append((l, CubicSpline(r * BOHR, rad[l][k] * BOHR ** -1.5)))
+        self.shells = []                                  # (l, number of radial functions)
+        for l, nprim, ncnt in sorted(shells):
+            if l not in rad or nprim > len(rad[l]):
+                raise SystemExit(f"{pao}: no {nprim} radial functions for l = {l}")
+            funcs = rad[l][:ncnt] if coef is None else coef[l] @ rad[l][:nprim]
+            for f in funcs:
+                self.parts.append((l, CubicSpline(r * BOHR, f * BOHR ** -1.5)))
+            self.shells.append((l, len(funcs)))
         self.norb = sum(2 * l + 1 for l, _ in self.parts)
 
     def values(self, v):
@@ -593,10 +615,68 @@ class Species:
         return np.concatenate(out)
 
 
+# Orbital optimization (orbitalOpt.Method): the H of the .scfout is in the contracted orbitals
+# phi_k = sum_p C[k, p] chi_p (Contract_Hamiltonian.c, chi_p the p-th radial function of the same
+# l and m), but OpenMX deletes the files with C (<name>.ccs<atom>, Merge_LogFile.c). What it keeps
+# (out_OrbOpt in OutData.c, after the .scfout's H was built) are coefficients C' of the same
+# orbitals after a Gauss-Jordan elimination and a Gram-Schmidt orthonormalization within each
+# (atom, l): the same subspace, C = T C' with an unknown T (ncnt x ncnt per atom and l, the same
+# for every m, as the contraction is restricted). C' comes from the <Contraction.coefficients
+# block of the <Species>_<atom>.pao files of CntOrb.fileout (15 digits), else from <name>.oopt
+# (5 digits). T is fitted to OpenMX's overlap: S(R) = T S'(R) T^T, S' the overlap of the C'
+# orbitals (F(R; 0) on the grid). The on-site block fixes T = S_on^1/2 Q M^-1/2 (M the on-site
+# overlap of the C' orbitals) up to an orthogonal Q per (atom, l), and the overlaps with the
+# neighbours fix Q (alternating orthogonal Procrustes, several starts).
+def read_contraction(sc, ia, label, shells):
+    """C'[l] (ncnt, nprim) of atom ia (0-based) and the file it was read from: <label>_<atom>.pao
+    (15 digits) if it agrees with <System.Name>.oopt (5 digits; the .pao files of CntOrb.fileout
+    do not carry System.Name, so another run in the same folder overwrites them), else the .oopt"""
+    pao = Path(sc["dir"]) / f"{label}_{ia + 1}.pao"
+    oopt = Path(sc["dir"]) / f"{sc['stem']}.oopt"
+
+    def table(rows, src):
+        try:
+            return {l: np.array([[rows[(l, k)].get(p, 0.0) for p in range(n)] for k in range(c)])
+                    for l, n, c in shells}
+        except KeyError:
+            raise SystemExit(f"--formfactor: {src.name}: no coefficients for every shell of atom {ia + 1}")
+
+    from_oopt = from_pao = None
+    if oopt.is_file():
+        rows = {}
+        for at, l, k, mm, vals in re.findall(r"Atom=\s*(\d+)\s+L=\s*(\d+)\s+Mul=\s*(\d+)\s+M=\s*(\d+)\s+(.*)",
+                                              oopt.read_text()):
+            if int(at) == ia + 1 and int(mm) == 0:
+                rows[(int(l), int(k))] = dict(enumerate(float(x) for x in vals.split()))
+        from_oopt = table(rows, oopt)
+    if pao.is_file():
+        blk = re.search(r"<Contraction\.coefficients(.*?)Contraction\.coefficients>", pao.read_text(), re.S)
+        if blk:
+            rows = {}
+            for l, k, p, c in re.findall(r"Atom=\s*\d+\s+L=\s*(\d+)\s+Mul=\s*(\d+)\s+p=\s*(\d+)\s+(\S+)",
+                                         blk.group(1)):
+                rows.setdefault((int(l), int(k)), {})[int(p)] = float(c)
+            from_pao = table(rows, pao)
+    if from_pao is not None and from_oopt is not None:
+        diff = max(np.abs(from_pao[l] - from_oopt[l]).max() for l in from_pao)
+        if diff < 1e-4:
+            return from_pao, pao
+        print(f"WARNING: {pao.name} does not match {oopt.name} (coefficients differ by {diff:.1e}: "
+              f"from another run?); using {oopt.name} (5 digits)", file=sys.stderr)
+        return from_oopt, oopt
+    if from_pao is not None:
+        return from_pao, pao
+    if from_oopt is not None:
+        return from_oopt, oopt
+    raise SystemExit(f"--formfactor: run with orbital optimization, but neither {oopt.name} nor {pao.name} "
+                     f"(CntOrb.fileout on) is in {sc['dir']}: the contraction coefficients are needed")
+
+
 def species_basis(sc, pao_dir):
     """the Species of each atom, from the input file in the .scfout and the .pao files in
     pao_dir (default: DATA.PATH of the input + /PAO, relative to the .scfout, else
-    $OPENMX_DATA/PAO)"""
+    $OPENMX_DATA/PAO); with orbital optimization also the contraction coefficients C' of each
+    atom. Returns (sites, pao_dir, the files the coefficients came from)"""
     import os
     text = sc["input"]
     spec = re.search(r"<\s*Definition\.of\.Atomic\.Species(.*?)Definition\.of\.Atomic\.Species\s*>", text, re.S | re.I)
@@ -612,31 +692,95 @@ def species_basis(sc, pao_dir):
         if pao_dir is None:
             raise SystemExit("--formfactor: PAO folder not found (" + ", ".join(map(str, cands))
                              + "); give --pao-dir")
-    out = {}
+    species = {}
     for l in spec.group(1).splitlines():
         p = l.split("#")[0].split()
         if len(p) < 2:
             continue
-        name, sh = p[1].split("-")[0], re.search(r"-((?:[spdfg]\d+)+)$", p[1])
-        if not sh:
+        shells = parse_basis(p[1])
+        if not shells:
             raise SystemExit(f"--formfactor: basis '{p[1]}' not understood")
-        shells = [(SHELL_L[c], int(n)) for c, n in re.findall(r"([spdfg])(\d+)", sh.group(1))]
-        out[p[0]] = Species(Path(pao_dir) / (name + ".pao"), shells)
-    sites = []
+        species[p[0]] = (Path(pao_dir) / (p[1].split("-")[0] + ".pao"), shells)
+    contracted = ">" in spec.group(1)
+    sites, srcs = [], set()
     for ia, l in enumerate(l for l in atoms.group(1).splitlines() if l.split("#")[0].strip()):
         lab = l.split()[1]
-        if out[lab].norb != sc["tno"][ia]:
-            raise SystemExit(f"--formfactor: atom {ia + 1} ({lab}) has {out[lab].norb} orbitals in its "
-                             f".pao basis, {sc['tno'][ia]} in the .scfout (orbital optimization is not "
-                             "supported)")
-        sites.append(out[lab])
-    return sites, pao_dir
+        pao, shells = species[lab]
+        coef, src = read_contraction(sc, ia, lab, shells) if contracted else (None, None)
+        if src is not None:
+            srcs.add(src.name)
+        site = Species(pao, shells, coef)
+        if site.norb != sc["tno"][ia]:
+            raise SystemExit(f"--formfactor: atom {ia + 1} ({lab}) has {site.norb} orbitals in its "
+                             f"basis, {sc['tno'][ia]} in the .scfout")
+        sites.append(site)
+    return sites, pao_dir, sorted(srcs)
 
 
-def formfactor_file(path, sc, sites, cells, kind, mesh, ecut, spacing, yes):
+def contraction_gauge(sites, Sref, Sp, nstart=24, seed=1):
+    """T (no x no, block diagonal per atom and l) with Sref(R) = T Sp(R) T^T for the R stacked in
+    Sref, Sp (nR, no, no), Sref[0] and Sp[0] at R = 0; see the comment above read_contraction.
+    Returns T and max |Sref - T Sp T^T|"""
+    no = Sref.shape[1]
+    blocks, i0 = [], 0
+    for site in sites:
+        for l, n in site.shells:
+            nm = 2 * l + 1
+            blocks.append(i0 + np.arange(n * nm).reshape(n, nm))      # index of (k, m)
+            i0 += n * nm
+
+    def msqrt(A, power):
+        w, v = np.linalg.eigh(0.5 * (A + A.T))
+        return (v * w ** power) @ v.T
+
+    def full(mats):
+        X = np.zeros((no, no))
+        for idx, A in zip(blocks, mats):
+            for m in range(idx.shape[1]):
+                X[np.ix_(idx[:, m], idx[:, m])] = A
+        return X
+
+    onsite = lambda S, idx: np.mean([S[0][np.ix_(idx[:, m], idx[:, m])] for m in range(idx.shape[1])], axis=0)
+    U = [msqrt(onsite(Sref, idx), 0.5) for idx in blocks]
+    V = [msqrt(onsite(Sp, idx), -0.5) for idx in blocks]
+    Ui, Vf = np.linalg.inv(full(U)), full(V)
+    Sh = np.einsum("ij,rjk,lk->ril", Ui, Sref, Ui)                   # = Q Sc Q^T
+    Sc = np.einsum("ij,rjk,lk->ril", Vf, Sp, Vf)
+    rng = np.random.default_rng(seed)
+    best = None
+    for start in range(nstart):
+        Q = [np.eye(len(idx)) if start == 0 else np.linalg.qr(rng.normal(size=(len(idx),) * 2))[0]
+             for idx in blocks]
+        Y = Sc @ full(Q).T                                            # Sc Q^T
+        for sweep in range(200):
+            change = 0.0
+            for b, idx in enumerate(blocks):
+                rows = Sh[:, idx, :]                                  # (nR, n, nm, no)
+                K = np.einsum("rkmj,rlmj->kl", rows, Y[:, idx, :])
+                # no information from the block with itself at R = 0
+                K -= np.einsum("kmj,lmj->kl", rows[0][:, :, idx.ravel()], Y[0][idx][:, :, idx.ravel()])
+                W, _, Zt = np.linalg.svd(K)
+                new = W @ Zt
+                change = max(change, np.abs(new - Q[b]).max())
+                for m in range(idx.shape[1]):                         # columns of Y in the block
+                    Y[:, :, idx[:, m]] = Sc[:, :, idx[:, m]] @ new.T
+                Q[b] = new
+            if change < 1e-10:
+                break
+        T = full([u @ q @ v for u, q, v in zip(U, Q, V)])
+        res = np.abs(Sref - np.einsum("ij,rjk,lk->ril", T, Sp, T)).max()
+        if best is None or res < best[1]:
+            best = (T, res)
+        if res < 1e-6:
+            break
+    return best
+
+
+def formfactor_file(path, sc, sites, cells, kind, mesh, ecut, spacing, yes, contracted=False):
     """Writes <name>-<TYPE>_ff.bin (see the comment above FF_MAGIC), the same F on both spin
-    blocks for SP and SOC. Returns the grid and the largest |F(R; 0) - S(OpenMX)| over the
-    R of both."""
+    blocks for SP and SOC; with orbital optimization (contracted) F is computed with the C'
+    orbitals and then taken to the basis of the .scfout, F -> T F T^T (contraction_gauge).
+    Returns the grid and the largest |F(R; 0) - S(OpenMX)| over the R of both."""
     nspin = 1 if kind == "NP" else 2
     tno = sc["tno"]
     first = np.concatenate([[0], np.cumsum(tno)])
@@ -658,6 +802,28 @@ def formfactor_file(path, sc, sites, cells, kind, mesh, ecut, spacing, yes):
     writer = FFWriter(path, cell, np.vstack([tau] * nspin), R, np.vstack([Qd, Qe]), len(Qd), mesh, ecut)
     compute(writer, grid, groups, R, [(Qd, 0), (Qe, len(Qd))], offsets=[s * no for s in range(nspin)])
     writer.close()
+    if contracted:
+        ff = read_ff(path)
+        iq0 = int(np.argmin(np.abs(Qd).sum(axis=1)))
+        both = [iR for iR, Rv in enumerate(R) if tuple(int(x) for x in Rv) in cells]
+        both.sort(key=lambda i: np.abs(R[i]).sum())                  # R = 0 first
+        if np.abs(R[both[0]]).sum() != 0:
+            raise SystemExit("--formfactor: R = 0 missing")
+        Sref = np.array([cells[tuple(int(x) for x in R[i])][1][:no, :no].real for i in both])
+        Sp = np.array([np.asarray(ff["F"][iq0, i]).T.real[:no, :no] for i in both])
+        del ff
+        T, res = contraction_gauge(sites, Sref, Sp.astype(float))
+        print(f"orbital optimization: contraction fitted to the overlap of the .scfout, "
+              f"max |S - T S' T^T| = {res:.1e}", flush=True)
+        if res > 1e-3:
+            print("WARNING: the contracted orbitals could not be matched to the basis of the .scfout "
+                  f"(max |S - T S' T^T| = {res:.1e}): the form factors are not reliable", file=sys.stderr)
+        Tn = np.kron(np.eye(nspin), T).astype(np.complex64)
+        F = np.memmap(path, dtype="<c8", mode="r+", offset=writer.offset, shape=writer.shape)
+        for iq in range(F.shape[0]):                # F[q, R] holds F(m, n) as [n, m]: also T F T^T
+            F[iq] = np.einsum("ij,rjk,lk->ril", Tn, np.asarray(F[iq]), Tn)
+        F.flush()
+        del F
     # F(R; Q = 0) is the overlap: against OpenMX's S(R) on the R of both
     ff = read_ff(path)
     iq0 = int(np.argmin(np.abs(Qd).sum(axis=1)))
@@ -690,10 +856,10 @@ def basis_labels(sc):
     shells = {}
     for p in spec:
         lab, basis = p[0], p[1]
-        m = re.search(r"-((?:[spdfg]\d+)+)$", basis)
-        if not m:
+        sh = parse_basis(basis)                      # with orbital optimization: the contracted count
+        if not sh:
             return None, f"basis '{basis}' of species {lab} not understood"
-        shells[lab] = [(SHELL_L[c], int(n)) for c, n in re.findall(r"([spdfg])(\d+)", m.group(1))]
+        shells[lab] = [(l, k) for l, _, k in sh]
     if len(atoms) != sc["natom"]:
         return None, f"{len(atoms)} atoms in the input file, {sc['natom']} in the .scfout"
     labels = []
@@ -708,7 +874,7 @@ def basis_labels(sc):
             orbs += [(l, m) for _ in range(mul) for m in OPENMX_LM[l]]
         if len(orbs) != sc["tno"][ia]:
             return None, (f"atom {ia + 1} ({lab}): {len(orbs)} orbitals in the basis string, "
-                          f"{sc['tno'][ia]} in the .scfout (orbital optimization?)")
+                          f"{sc['tno'][ia]} in the .scfout")
         pos = sc["xyz"][ia] * BOHR
         labels += [(lab, pos, l, m) for l, m in orbs]
     return labels, ""
@@ -886,9 +1052,12 @@ def main():
         print(f"written: {rfile} (BSE_CENTER_FILE); max |X_ij(R) - X_ji(-R) - R S_ij(R)| = {trans:.1e} A, "
               f"max |<i|r|i> - tau_i| = {diag:.1e} A")
     if a.formfactor:
-        sites, pao_dir = species_basis(sc, a.pao_dir)
+        sites, pao_dir, csrc = species_basis(sc, a.pao_dir)
+        if csrc:
+            print(f"orbital optimization: contraction coefficients from {', '.join(csrc)}")
         ffile = outdir / f"{a.name}-{kind}_ff.bin"
-        grid, dS = formfactor_file(ffile, sc, sites, cells, kind, a.mesh, a.ff_ecut, a.ff_spacing, a.yes)
+        grid, dS = formfactor_file(ffile, sc, sites, cells, kind, a.mesh, a.ff_ecut, a.ff_spacing, a.yes,
+                                   contracted=bool(csrc))
         print(f"written: {ffile} (BSE_FF_FILE; grid {grid.M[0]}x{grid.M[1]}x{grid.M[2]} per cell); "
               f"radial functions from {pao_dir}; max |F(R;0) - S(OpenMX)| = {dS:.1e}")
 
