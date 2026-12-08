@@ -22,7 +22,7 @@ YAeHMOP (extended Hückel, Slater orbitals) writes $H(\mathbf{k})$ and $S(\mathb
 
 -   `--rmatrix` and `--formfactor` integrate the Slater orbitals; `--params` gives the exponents in full precision (the `.out` prints 4 decimals).
 
-**Validation.** MoS$_2$ with SOC (recipe): gap 2.268106 eV (YAeHMOP 2.268108), splitting at K 165.0 meV.
+**Validation.** MoS$_2$ with SOC (recipe): gap 2.268106 eV (YAeHMOP 2.268108), splitting at K 165.0 meV. Same run with `--rmatrix --formfactor`: bands of the file equal to YAeHMOP's within the 6 decimals of the $k$ points of the `.band` file ($10^{-6}$ eV in the valence, $4\times10^{-4}$ eV in the steep bands above 100 eV); overlap of the quadrature against YAeHMOP's $S$ $3\times10^{-7}$; $F(\mathbf{R};0)$ against $S$ $10^{-5}$ (grid 0.1 Å).
 
 ## Options of `yaehmop2wtb.py`
 
