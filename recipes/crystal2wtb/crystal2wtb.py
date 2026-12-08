@@ -226,7 +226,9 @@ def full_cells(cells):
 # each shell with its AO numbers). Inside a shell CRYSTAL orders the components as
 #   S: s   SP: s, px, py, pz   P: px, py, pz   D: dz2, dxz, dyz, dx2-y2, dxy
 #   F: fz3, fxz2, fyz2, fz(x2-y2), fxyz, fx(x2-3y2), fy(3x2-y2)
-# (checked on the overlap of h-BN: <s_N|p_B> and <s_N|d_B> follow the direction of the B-N bond),
+#   G: m = 0, 1, -1, 2, -2, 3, -3, 4, -4 (named l4m<m>: the table of names stops at f)
+# (checked on the overlap of h-BN: <s_N|p_B> and <s_N|d_B> follow the direction of the B-N bond; F and G
+# against the overlap of the basis of the .d12 in PySCF, order and signs, MoS2 with f and g on Mo),
 # written with (l, m) in the convention of sisl/SIESTA (m = -l..l), the one of every interface.
 # SP: the matrices are [[up-up, 0], [0, down-down]]: all orbitals spin up (1), then down (-1).
 
@@ -235,12 +237,18 @@ SHELL_LM = {"S": [(0, 0)],
             "SP": [(0, 0), (1, 1), (1, -1), (1, 0)],
             "P": [(1, 1), (1, -1), (1, 0)],
             "D": [(2, 0), (2, 1), (2, -1), (2, 2), (2, -2)],
-            "F": [(3, 0), (3, 1), (3, -1), (3, 2), (3, -2), (3, 3), (3, -3)]}
+            "F": [(3, 0), (3, 1), (3, -1), (3, 2), (3, -2), (3, 3), (3, -3)],
+            "G": [(4, 0), (4, 1), (4, -1), (4, 2), (4, -2), (4, 3), (4, -3), (4, 4), (4, -4)]}
 ORBITAL_NAME = {(0, 0): "s",
                 (1, -1): "py", (1, 0): "pz", (1, 1): "px",
                 (2, -2): "dxy", (2, -1): "dyz", (2, 0): "dz2", (2, 1): "dxz", (2, 2): "dx2-y2",
                 (3, -3): "fy(3x2-y2)", (3, -2): "fxyz", (3, -1): "fyz2", (3, 0): "fz3",
                 (3, 1): "fxz2", (3, 2): "fz(x2-y2)", (3, 3): "fx(x2-3y2)"}
+
+
+def orbital_name(l, m):
+    """s, px, ..., the last column of basis_set-* (outside the table, e.g. g: l4m<m>)"""
+    return ORBITAL_NAME.get((int(l), int(m)), "l%dm%d" % (int(l), int(m)))
 
 
 def parse_basis_table(filepath):
@@ -293,7 +301,7 @@ def write_basis_set(filepath, out_dim, out_dir):
             for sp, pos, l, m in orbs:
                 b += 1
                 f.write("{}   {}   {:.10f}   {:.10f}   {:.10f}   {}   {}   {}   {}\n".format(
-                    b, sp, pos[0], pos[1], pos[2], l, m, spin, ORBITAL_NAME[(l, m)]))
+                    b, sp, pos[0], pos[1], pos[2], l, m, spin, orbital_name(l, m)))
     return name, "{} orbitals per spin".format(len(orbs))
 
 
@@ -506,7 +514,7 @@ def write_ham_file(data, output_path, calc_type, scissor_op, fmt="text"):
 SYMBOLS = ("X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se "
            "Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho "
            "Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn").split()
-LAT_L = {0: [0], 1: [0, 1], 2: [1], 3: [2], 4: [3]}       # CRYSTAL shell type -> l of its parts (SP: s, p)
+LAT_L = {0: [0], 1: [0, 1], 2: [1], 3: [2], 4: [3], 5: [4]}       # CRYSTAL shell type -> l of its parts (SP: s, p)
 ECP_KEYS = ("HAYWLC", "HAYWSC", "BARTHE", "DURAND", "COLUSC", "COLULC", "STUTSC", "STUTLC", "COLUSH", "STUTSH")
 
 
@@ -544,8 +552,6 @@ def read_d12_shells(path):
             if ityb != 0:
                 raise SystemExit(f"{path}: only user-defined shells (ITYB = 0) are supported by --rmatrix/--formfactor "
                                  "(write the basis explicitly in the .d12)")
-            if lat > 4:
-                raise SystemExit(f"{path}: G shells are not supported")
             prims = [[float(x.replace("D", "E")) for x in lines[i + 1 + k].split()] for k in range(ng)]
             e = np.array([q[0] for q in prims]) * scal ** 2
             cs = np.array([q[1] for q in prims])
@@ -669,7 +675,9 @@ def shifted(cell, R):
 
 def match_basis(cell, crow, S_cr):
     """perm (PySCF AO of each CRYSTAL AO) and d (factor of each CRYSTAL AO: scale and sign) with
-    phi_CRYSTAL = d phi_PySCF[perm]; the largest |d S_PySCF d - S_CRYSTAL| over the printed cells"""
+    phi_CRYSTAL = d phi_PySCF[perm]; the largest |d S_PySCF d - S_CRYSTAL| over the elements CRYSTAL printed
+    non-zero, and the largest |S_PySCF| where it printed 0 (pairs CRYSTAL neglects by its integral tolerances,
+    TOLINTEG: e.g. the overlap of two diffuse g shells of neighbouring atoms, 3e-4 in the test, is 0 there)"""
     from pyscf import gto as mgto
     occ, seen, pkeys = {}, {}, []
     for a, ib, l, m in pyscf_order(cell):
@@ -677,7 +685,7 @@ def match_basis(cell, crow, S_cr):
             occ[(a, l)] = occ.get((a, l), -1) + 1
             seen[(a, ib)] = occ[(a, l)]
         pkeys.append((a, l, seen[(a, ib)], m))
-    firsts = {l: lm[0][1] for l, lm in ((0, SHELL_LM["S"]), (1, SHELL_LM["P"]), (2, SHELL_LM["D"]), (3, SHELL_LM["F"]))}
+    firsts = {l: SHELL_LM[k][0][1] for l, k in ((0, "S"), (1, "P"), (2, "D"), (3, "F"), (4, "G"))}
     occ, ck = {}, []
     for a, l, m in crow:
         if m == firsts[l]:
@@ -694,8 +702,13 @@ def match_basis(cell, crow, S_cr):
     w, v = np.linalg.eigh(M + M.T)
     sign = np.where(v[:, -1] >= 0, 1.0, -1.0)
     d = scale * sign
-    dS = max(float(np.abs(Sp[R] * np.outer(d, d) - S_cr[R]).max()) for R in S_cr)
-    return perm, d, dS
+    dS = dz = 0.0
+    for R in S_cr:
+        E = np.abs(Sp[R] * np.outer(d, d) - S_cr[R])
+        zero = S_cr[R] == 0.0
+        dS = max(dS, float(E[~zero].max(initial=0.0)))
+        dz = max(dz, float(E[zero].max(initial=0.0)))
+    return perm, d, dS, dz
 
 
 def position_matrix(cell, Rs, perm, d):
@@ -921,8 +934,9 @@ def formfactor_file_crystal(path, cell, perm, d, S_cr, kind, mesh, ecut, yes, pe
     dS = 0.0
     for iR, Rv in enumerate(R):
         S = S_cr.get(tuple(int(x) for x in Rv))
-        if S is not None:
-            dS = max(dS, float(np.abs(np.asarray(ff["F"][iq0, iR]).T[:no, :no] - S).max()))
+        if S is not None:                           # over the elements CRYSTAL printed non-zero (match_basis)
+            E = np.abs(np.asarray(ff["F"][iq0, iR]).T[:no, :no] - S)
+            dS = max(dS, float(E[S != 0.0].max(initial=0.0)))
     return dS, len(Qd), len(Qe)
 
 
@@ -945,9 +959,9 @@ def basis_integrals(args, data, out_dim, output_file):
     cell = build_basis_cell(atoms, lat, read_d12_shells(args.d12))
     if cell.nao_nr() != n:
         raise SystemExit(f"the .d12 gives {cell.nao_nr()} AOs, the output {n}")
-    perm, d, dS = match_basis(cell, crow, S_cr)
+    perm, d, dS, dz = match_basis(cell, crow, S_cr)
     print(f"   [INFO] basis of {os.path.basename(args.d12)} ({src}): max |S_PySCF(R) - S_CRYSTAL(R)| = {dS:.1e} "
-          "(the printed S has 5 decimals)")
+          f"(the printed S has 5 decimals); max |S_PySCF| where CRYSTAL has 0 (neglected by TOLINTEG) = {dz:.1e}")
     if dS > 1e-4:
         print("   [WARNING] the basis of the .d12 does not reproduce the overlap of the output", file=sys.stderr)
     base = os.path.splitext(output_file)[0]

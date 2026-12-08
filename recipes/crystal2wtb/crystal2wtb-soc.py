@@ -54,7 +54,7 @@ _spec.loader.exec_module(c2w)
 SYMBOLS = ("X H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se "
            "Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho "
            "Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn").split()
-LAT_L = {0: [0], 1: [0, 1], 2: [1], 3: [2], 4: [3]}       # CRYSTAL shell type -> l of its parts (SP: s, p)
+LAT_L = {0: [0], 1: [0, 1], 2: [1], 3: [2], 4: [3], 5: [4]}   # CRYSTAL shell type -> l of its parts (SP: s, p)
 
 
 # ------------------------------------------------------------------ the .d12 (basis and ECPs)
@@ -433,8 +433,9 @@ def main():
     basis_d12 = read_d12_basis(a.d12)
     cell = build_cell(atoms, lat, basis_d12)
     # factor (scale and sign) of each CRYSTAL AO, phi_CRYSTAL = scale phi_PySCF[perm] (c2w.match_basis)
-    perm, scale, dS = c2w.match_basis(cell, crow, S_cr)
-    print(f"basis: {n} AOs; max |S_PySCF(R) - S_CRYSTAL(R)| = {dS:.1e} (order, normalization of the basis)")
+    perm, scale, dS, dz = c2w.match_basis(cell, crow, S_cr)
+    print(f"basis: {n} AOs; max |S_PySCF(R) - S_CRYSTAL(R)| = {dS:.1e} (order, normalization of the basis); "
+          f"max |S_PySCF| where CRYSTAL has 0 (neglected by TOLINTEG) = {dz:.1e}")
     mesh = a.mesh or ([12, 12, 1] if slab else [8, 8, 8])
     atom_of_p = np.array([x[0] for x in pyscf_order(cell)])
     Wp = soc_real_space(cell, mesh, atom_of_p)

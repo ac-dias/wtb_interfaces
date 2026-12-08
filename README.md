@@ -121,7 +121,8 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
   slabs and polymers only the periodic directions enter the form factors (CRYSTAL sets the others to 500 Å).
 - **Limitations:** CRYSTAL prints 5 significant digits (bands accurate to ~1e-3 eV); the SOC route is a proof of
   concept (post-SCF, like CRYSTAL's `2NDVARIAT`, not the self-consistent two-component SCF) and needs PySCF;
-  G shells are not handled; the position matrix and form factors need PySCF and the basis written in the `.d12`.
+  the position matrix and form factors need PySCF and the basis written in the `.d12`. G shells (CRYSTAL23) are
+  supported: order m = 0, 1, −1, …, 4, −4, named `l4m<m>` in the basis file.
 - **Validated:** MoS₂, SOC bands against CRYSTAL's `2NDVARIAT` within 1.8e-3 eV (spin splitting at K 0.1019 vs
   0.1020 eV); scalar bands within 5e-4 eV; basis of the `.d12` (f shells included) against the printed overlap
   within 1.0e-5 (its 5 decimals), and F(R; 0) likewise.

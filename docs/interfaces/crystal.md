@@ -10,7 +10,7 @@ CRYSTAL (Gaussian basis) prints the Fock/Kohn–Sham and overlap matrices of eve
 
 -   SP: $\alpha$ and $\beta$ Fock matrices in blocks (`--type AUTO` detects them).
 
--   Shell orders S, SP, P and D verified on the overlap of h-BN; F (the documented order of CRYSTAL) verified, with the signs, by the overlap of the basis of the `.d12` on MoS$_2$; G shells are not handled (the basis file is skipped with a warning).
+-   Shell orders S, SP, P and D verified on the overlap of h-BN; F (the documented order of CRYSTAL) verified, with the signs, by the overlap of the basis of the `.d12` on MoS$_2$. G shells (CRYSTAL23, `LAT = 5`): order $m=0,1,-1,2,-2,3,-3,4,-4$ (the rule of D and F), sign $+$, verified the same way with a g shell on Mo (each g AO matches one harmonic with correlation 1.000000); named `l4m<m>` in the basis file (the table of names stops at f). CRYSTAL neglects, by its integral tolerances (`TOLINTEG`), small overlaps such as the one of two diffuse g shells of neighbouring atoms ($3\times10^{-4}$ in the test): it prints 0 there, and the checks of the basis against the printed $S$ skip those elements (their largest exact value is printed apart).
 
 -   CRYSTAL lists the shells only for the first atom of each basis set; the other atoms of that species inherit them.
 
