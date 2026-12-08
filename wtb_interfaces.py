@@ -316,10 +316,9 @@ def run_paoflow():
     # a fully relativistic pw.x run (noncolin + lspinorb) is detected by the script: SOC files
     if yes_no("DFT= S file in the non-orthogonal pseudo-atomic orbitals, with their overlap S(R) (--nonortho)?"):
         cmd += " --nonortho"
-    else:
-        cmd += formfactor_options([
-            ("Real-space grid spacing in A (--ff-spacing) [blank: grid of the cutoff]", "--ff-spacing", ""),
-            ("Norm left outside each orbital radius (--ff-tail)", "--ff-tail", "1e-3")])
+    cmd += formfactor_options([
+        ("Real-space grid spacing in A (--ff-spacing) [blank: grid of the cutoff]", "--ff-spacing", ""),
+        ("Norm left outside each orbital radius (--ff-tail)", "--ff-tail", "1e-3")])
     nproc = get_input("MPI processes (mpirun -np)", "1")
     if nproc not in ("", "1"):
         npool = get_input("PAOFLOW pools (--npool)", "1")

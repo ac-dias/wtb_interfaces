@@ -9,13 +9,13 @@
 \texttt{-{}-efermi} & \texttt{EFERMI} & Fermi level in eV written in the files [midgap on the k grid for an insulator, else 0; energies are relative to the Fermi level of the pw.x run] \\
 \texttt{-{}-seedname} & \texttt{SEEDNAME} & prefix of the DFT= "W" files [paoflow] \\
 \texttt{-{}-npool} & \texttt{NPOOL} & number of k-point pools of the PAOFLOW run (MPI parallelization over k) [1] \\
-\texttt{-{}-formfactor} & --- & also write \textless{}seedname\textgreater{}\_ff.bin, the form factors \textless{}m,0\textbar{}exp(iQ.r)\textbar{}n,R\textgreater{} of the Loewdin orbitals (BSE\_FF\_FILE; needs -{}-mesh; unpolarized runs only) \\
+\texttt{-{}-formfactor} & --- & also write \textless{}seedname\textgreater{}\_ff.bin, the form factors \textless{}m,0\textbar{}exp(iQ.r)\textbar{}n,R\textgreater{} of the orbitals of the tight-binding files: the Loewdin orbitals, or the pseudo-atomic orbitals with -{}-nonortho; spinors for a spin-orbit run, in the order of tb-SOC.dat (BSE\_FF\_FILE; needs -{}-mesh) \\
 \texttt{-{}-mesh} & \texttt{NGX NGY NGZ} & -{}-formfactor: the k-point mesh of the BSE (required) \\
 \texttt{-{}-ff-ecut} & \texttt{FF\_ECUT} & -{}-formfactor: exchange term up to hbar\textasciicircum{}2 G\textasciicircum{}2/2m \textless{}= this, eV [100] \\
 \texttt{-{}-ff-spacing} & \texttt{FF\_SPACING} & -{}-formfactor: real-space grid spacing, A [the FFT grid of the pw.x cutoff] \\
-\texttt{-{}-ff-tail} & \texttt{FF\_TAIL} & -{}-formfactor: norm left outside the radius of each Loewdin orbital [1e-3] (the box-state bases: 1e-1 for standard, 3e-2 for extended, see README) \\
+\texttt{-{}-ff-tail} & \texttt{FF\_TAIL} & -{}-formfactor: norm left outside the radius of each orbital [1e-3] (the box-state bases: 1e-1 for standard, 3e-2 for extended, see README) \\
 \texttt{-{}-yes} & --- & -{}-formfactor: write the file even when it exceeds 1 GB \\
 \texttt{-{}-format} & \texttt{text\textbar{}binary} & DFT= S file tb-NP/tb-SOC: layout of the tight-binding file: text (PARAMS\_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS\_FORMAT= "binary"; the layout of siesta2wtb.py and wtb\_tbfile.py) [text] \\
-\texttt{-{}-nonortho} & --- & write the DFT= S file tb-\textless{}TYPE\textgreater{} in PAOFLOW's pseudo-atomic orbitals themselves: H\_PAO(k) = S\textasciicircum{}1/2 H S\textasciicircum{}1/2 and the overlap S(R) of the atomic orbitals, instead of the Loewdin orbitals with S = 1 (the DFT= W file stays orthogonal; not with -{}-formfactor) \\
+\texttt{-{}-nonortho} & --- & write the DFT= S file tb-\textless{}TYPE\textgreater{} in PAOFLOW's pseudo-atomic orbitals themselves: H\_PAO(k) = S\textasciicircum{}1/2 H S\textasciicircum{}1/2 and the overlap S(R) of the atomic orbitals, instead of the Loewdin orbitals with S = 1 (the DFT= W file stays orthogonal) \\
 \texttt{-{}-no-tr-sym} & --- & spin-orbit runs: keep PAOFLOW's H(R) as it is, without imposing time reversal (by default H -\textgreater{} (H + T H T\textasciicircum{}-1)/2 for a non-magnetic run: PAOFLOW's projected model breaks the Kramers degeneracy by some meV) \\
 \end{optiontable}

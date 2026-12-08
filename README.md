@@ -72,14 +72,14 @@ models (Wannier90, PAOFLOW-W) are text only: WanTiBEXOS has no binary layout for
 | [`gpaw2wtb.py`](source/gpaw2wtb.py) | GPAW (LCAO) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`turbomole2wtb.py`](source/turbomole2wtb.py) | Turbomole (riper) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`yaehmop2wtb.py`](source/yaehmop2wtb.py) | YAeHMOP (extended Hückel) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
-| [`paoflow2wtb.py`](source/paoflow2wtb.py) | Quantum ESPRESSO + PAOFLOW | W and S | ✓ | — | ✓ | centres | ✓ ⁶ |
+| [`paoflow2wtb.py`](source/paoflow2wtb.py) | Quantum ESPRESSO + PAOFLOW | W and S | ✓ | — | ✓ | centres | ✓ |
 | [`wannier2wtb.py`](source/wannier2wtb.py) | Wannier90 | W | ✓ | ✓ | ✓ | Wannier90's own | ✓ ⁵ |
 | [`phonopy2wtb.py`](source/phonopy2wtb.py) | phonopy | W (ω²) | phonons | — | — | — | — |
 
 ¹ with the FHI-aims patch of this repository (`patches/fhi-aims`), `--realspace` route. ² post-SCF, spin-orbit part of the effective
 core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB+ from the `SpinOrbit` block.
 ⁴ exact with the basis functions of the Slater-Koster set; an approximate position matrix without them.
-⁵ real Wannier functions (no spinors). ⁶ unpolarized runs only.
+⁵ real Wannier functions (no spinors).
 
 ## Interfaces in detail
 
@@ -250,8 +250,10 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
 - **Non-orthogonal model (`--nonortho`):** PAOFLOW's model is in the Löwdin orbitals |w⟩ = |φ⟩S^{−½} of its
   pseudo-atomic orbitals; with `--nonortho` the `DFT= S` file holds it in the pseudo-atomic orbitals themselves,
   H_PAO(k) = S^½ H S^½, with their overlap S(R). Same bands on the k grid; the `DFT= W` file stays orthogonal.
-- **Limitations:** no collinear spin polarization (nspin = 2); form factors for NP and the Löwdin model only; runs
-  in the environment of PAOFLOW (its own MPI).
+- **Form factors (`--formfactor`):** of the orbitals of the tight-binding files: the Löwdin orbitals, or the
+  pseudo-atomic orbitals with `--nonortho` (F(R;0) = S(R) of the file); for SOC, of the spinor orbitals (both
+  components), 2n orbitals in the order of `tb-SOC.dat`.
+- **Limitations:** no collinear spin polarization (nspin = 2); runs in the environment of PAOFLOW (its own MPI).
 
 ### Wannier90 — `wannier2wtb.py`
 

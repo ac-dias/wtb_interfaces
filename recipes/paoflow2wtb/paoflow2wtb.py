@@ -81,12 +81,14 @@ tb-SOC.dat (DFT= "S") keeps the spin blocks, <seedname>-SOC.dat and
 <seedname>_r.dat (DFT= "W") alternate the spin of each orbital (orbital 1
 up, orbital 1 down, ...), the order of Wannier90's spinor models, which
 wtb.x assumes for DFT= "W" in its spin operators. The info file prints
-time-reversal checks of the spin blocks. PAOFLOW's projected model breaks
+time-reversal checks of the spin blocks. With --formfactor the form
+factors are those of the spinor orbitals (both components), 2n orbitals in
+the order of tb-SOC.dat: use the file with tb-SOC.dat (DFT= "S"). PAOFLOW's projected model breaks
 time reversal slightly (Kramers pairs split by some meV in MoS2): for a
 non-magnetic run the script imposes it, H(R) -> (H + T H T^-1)/2 with
 T = -i sigma_y K (real orbitals: H_uu <-> H_dd*, H_ud <-> -H_du*), and
 prints the change (--no-tr-sym keeps H as it is; magnetic runs are never
-symmetrized). --formfactor is NP only.
+symmetrized).
 
 Non-orthogonal model (--nonortho): PAOFLOW's model lives in the Loewdin
 orbitals |w> = |phi> S^-1/2 of its pseudo-atomic orbitals (PAO) |phi>, with
@@ -97,7 +99,8 @@ on the grid, minimal images as H; its real part, and for SOC its
 spin-independent part Re (S_uu + S_dd)/2 (x) 1, H_PAO built with that same S).
 On the grid the bands are PAOFLOW's; off the grid the PAO model interpolates
 differently (in MoS2 the valence is closer to pw.x: 0.021 against 0.036 eV).
-The DFT= "W" file stays orthogonal; no form factors with --nonortho.
+The DFT= "W" file stays orthogonal. --formfactor gives then the form
+factors of the PAO (F(R; 0) = S(R) of the file; with SOC F_spatial (x) 1).
 
 Tested with PAOFLOW 3.0.0 and Quantum ESPRESSO 7.4 and 7.6.
 """
@@ -553,7 +556,7 @@ def _pair_region(grid, A, B, cb):
     return lo, hi - lo
 
 
-def compute(writer, grid, groups, R, Qsets):
+def compute(writer, grid, groups, R, Qsets, add=False):
     """F for every pair of groups (m in A at cell 0, n in B at cell R) into the
     writer's map, over the box around both spheres; Qsets: [(Qc block, first
     column)] covering the file's Q list"""
@@ -573,7 +576,10 @@ def compute(writer, grid, groups, R, Qsets):
                     rho = np.conj(wA[ia])[None] * wB                                  # (nB, box)
                     for tr, c0 in trans:
                         f = tr(rho, lo).T.astype(np.complex64)                        # (nq, nB)
-                        writer.F[c0:c0 + f.shape[0], iR, Bg.index, m] = f
+                        if add:            # another spinor component of the same orbitals
+                            writer.F[c0:c0 + f.shape[0], iR, Bg.index, m] += f
+                        else:
+                            writer.F[c0:c0 + f.shape[0], iR, Bg.index, m] = f
                 npair += 1
     return npair
 
@@ -610,10 +616,17 @@ def orbital_radius(rec, tail):
 
 
 def loewdin_radii(full, grid, nk, centre, tail, width=0.01):
+    if isinstance(full, (list, tuple)):              # spinor components: |w|^2 = sum of the components
+        return _radii(full, grid, nk, centre, tail, width)
+    return _radii([full], grid, nk, centre, tail, width)
+
+
+def _radii(fulls, grid, nk, centre, tail, width):
     """radius (A) of each orbital of full (the orbitals of one centre on the
     supercell of the k grid, where they are periodic) outside which it has less
     than tail of its norm: |w|^2 against the distance to the centre, the minimum
     image in the supercell, in bins of width"""
+    full = fulls[0]
     D = np.array(full.shape[1:])
     fc = np.asarray(centre, float) @ np.linalg.inv(grid.lat)       # crystal coordinates
     f = []
@@ -627,7 +640,8 @@ def loewdin_radii(full, grid, nk, centre, tail, width=0.01):
         d = np.linalg.norm(x23 + f[0][i1] * grid.lat[0], axis=-1).ravel()
         b = np.minimum((d / width).astype(int), nb - 1)
         for j in range(full.shape[0]):
-            hist[j] += np.bincount(b, weights=np.abs(full[j, i1]).ravel() ** 2, minlength=nb)
+            for fu in fulls:
+                hist[j] += np.bincount(b, weights=np.abs(fu[j, i1]).ravel() ** 2, minlength=nb)
     out = np.cumsum(hist[:, ::-1], axis=1)[:, ::-1]        # the norm from each bin outwards
     rad = np.empty(full.shape[0])
     for j in range(full.shape[0]):
@@ -654,12 +668,35 @@ def formfactor_setup(pf, a):
     return {"name": name, "lat": lat, "tau": tau, "rad": rad, "R": R, "Qd": Qd, "Qe": Qe}
 
 
-def formfactors(pf, a, ff):
-    """rank 0: the Loewdin orbitals in real space and their form factors"""
+def formfactors(pf, a, ff, model=None):
+    """rank 0: the orbitals of the model in real space and their form factors.
+
+    The orbitals are those of the tight-binding files: PAOFLOW's Loewdin orbitals (default), or with --nonortho the
+    pseudo-atomic orbitals themselves. For a fully relativistic run they are spinors in the lm x spin basis of the
+    files (all spin up, then all spin down: the order of tb-SOC.dat, DFT= S); exp(iQ.r) does not act on the spin, so
+    F_mn(R; Q) = sum_s <w_m,s,0| exp(iQ.r) |w_n,s,R>, the two spinor components integrated one after the other.
+    With --nonortho and SOC the files use S = S_spatial (x) 1: the form factors are F_spatial (x) 1, with the
+    spatial part of each lm orbital the average of its up component (spin-up orbital) and its down component
+    (spin-down orbital), so that F(R; 0) is the S(R) of the file to the same order."""
     from PAOFLOW.projection.do_atwfc_proj import calc_atwfc_k, ortho_atwfc_k
     arry, attr = pf.data_controller.data_dicts()
     basis = arry["basis"]
-    lat, tau, rad = ff["lat"], ff["tau"], ff["rad"]
+    soc = bool(attr.get("dftSO", False))
+    lat, rad = ff["lat"], ff["rad"]
+    if soc:
+        U, orbs = j_to_lm(basis)
+        n = len(orbs)
+        t1 = np.array([o["tau"] for o in orbs])
+        tau = np.concatenate([t1, t1])                    # the 2n orbitals of the file
+        rad = np.concatenate([np.full(n, float(np.max(ff["rad"])))] * 2)
+    else:
+        tau = ff["tau"]
+        n = len(tau)
+    spatial = soc and a.nonortho                          # F_spatial (x) 1
+    nfun = n if (spatial or not soc) else 2 * n           # functions integrated
+    ncomp = 2 if (soc and not spatial) else 1             # spinor components of each
+    ftau = tau[:nfun]
+    frad = np.asarray(rad, float)[:nfun]
     nk = np.array([int(attr["nk1"]), int(attr["nk2"]), int(attr["nk3"])])
     bg = np.asarray(arry["b_vectors"]).T * 2.0 * np.pi / attr["alat"]      # columns b_i, 1/bohr
     ecut = float(attr["ecutwfc"])
@@ -669,81 +706,108 @@ def formfactors(pf, a, ff):
     qmax = np.ceil(np.abs(np.vstack([ff["Qd"], ff["Qe"]])).max(axis=0)).astype(int)
     grid = Grid.with_spacing(lat, a.ff_spacing or 1e9, minimum=2 * hmax + qmax + 1)
     D = grid.M * nk
-    # the orthonormalised Bloch sums of every k-point in one array, so that it
-    # is freed in one piece before the integrals; spheres: where the G sphere
-    # of each k-point lies on the grid of the supercell
+    # the Bloch sums of every k-point in one array (orthonormalised unless --nonortho; spinors rotated to lm x spin),
+    # so that it is freed in one piece before the integrals; spheres: where the G sphere of each k-point lies on the
+    # grid of the supercell
     ks = list(np.ndindex(*nk))
     kbs = [(np.array(idx, float) / nk) @ bg.T for idx in ks]
     mills = [gsphere(kb, bg, ecut) for kb in kbs]
-    chi = np.zeros((len(ks), len(tau), max(mill.shape[1] for mill in mills)), dtype=complex)
+    chi = np.zeros((len(ks), nfun, ncomp, max(mill.shape[1] for mill in mills)), dtype=complex)
     spheres = []
     for ik, (idx, kb, mill) in enumerate(zip(ks, kbs, mills)):
-        gk = {"xk": kb, "igwx": mill.shape[1], "mill": mill, "bg": bg, "gamma_only": False}
-        chi[ik, :, :mill.shape[1]] = ortho_atwfc_k(calc_atwfc_k(basis, gk))
+        npw = mill.shape[1]
+        gk = {"xk": kb, "igwx": npw, "mill": mill, "bg": bg, "gamma_only": False}
+        atw = calc_atwfc_k(basis, gk, soc)
+        if not a.nonortho:
+            atw = ortho_atwfc_k(atw)
+        if soc:
+            # |phi_lm> = sum_J conj(U)_{lm,J} |chi_J> (H_lm = U H_J U^dagger), components up (first npw) and down
+            A = (U.conj() @ atw).reshape(2 * n, 2, npw)
+            if spatial:
+                chi[ik, :, 0, :npw] = 0.5 * (A[:n, 0] + A[n:, 1])
+            else:
+                chi[ik, :, :, :npw] = A
+        else:
+            chi[ik, :, 0, :npw] = atw
         spheres.append(tuple((np.array(idx)[:, None] + nk[:, None] * mill) % D[:, None]))
     del mills
     norm = float(np.prod(D)) / (float(np.prod(nk)) * np.sqrt(abs(np.linalg.det(lat))))
     # atoms: orbitals with one centre share a box
     centres = []
-    for m, t in enumerate(tau):
+    for m, t in enumerate(ftau):
         for c in centres:
             if np.linalg.norm(c["tau"] - t) < 1e-6:
                 c["orbs"].append(m)
                 break
         else:
             centres.append({"tau": t, "orbs": [m]})
-    # each orbital on one whole period of the grid (the supercell of PAOFLOW's
-    # k grid): its tail is kept wherever the other orbital of a pair is large
+    # each orbital (each spinor component) on one whole period of the grid (the supercell of PAOFLOW's k grid): its
+    # tail is kept wherever the other orbital of a pair is large
     for c in centres:
-        c["full"] = np.zeros((len(c["orbs"]),) + tuple(D), dtype=np.complex64)
+        c["full"] = [np.zeros((len(c["orbs"]),) + tuple(D), dtype=np.complex64) for _ in range(ncomp)]
     C = np.zeros(tuple(D), dtype=complex)
-    for m in range(len(tau)):
-        C[...] = 0
-        for ik, K in enumerate(spheres):
-            C[K] = chi[ik, m, :len(K[0])]
-        w = np.fft.ifftn(C)
-        w *= norm
-        for c in centres:
-            if m in c["orbs"]:
-                c["full"][c["orbs"].index(m)] = w
-        del w
+    for s_ in range(ncomp):
+        for m in range(nfun):
+            C[...] = 0
+            for ik, K in enumerate(spheres):
+                C[K] = chi[ik, m, s_, :len(K[0])]
+            w = np.fft.ifftn(C)
+            w *= norm
+            for c in centres:
+                if m in c["orbs"]:
+                    c["full"][s_][c["orbs"].index(m)] = w
+            del w
     # the integrals need only the orbitals: the coefficients and the work array
     # (2 GB for the box-state bases) are freed before them
     del chi, spheres, C
-    # the radii of the Loewdin orbitals themselves, and with them the lattice
-    # vectors, the boxes and the size of the file
-    rad = np.array(rad, dtype=float)
+    # the radii of the orbitals themselves, and with them the lattice vectors, the boxes and the size of the file
     for c in centres:
-        rad[c["orbs"]] = loewdin_radii(c["full"], grid, nk, c["tau"], a.ff_tail)
-        c["rad"] = float(rad[c["orbs"]].max())
-    R = lattice_vectors(lat, tau, rad, periodic=[n > 1 for n in nk])
-    print("form factors: radii of the Loewdin orbitals {:.2f}-{:.2f} A (pseudo-atomic orbitals "
+        frad[c["orbs"]] = loewdin_radii(c["full"], grid, nk, c["tau"], a.ff_tail)
+        c["rad"] = float(frad[c["orbs"]].max())
+    R = lattice_vectors(lat, ftau, frad, periodic=[x > 1 for x in nk])
+    print("form factors: radii of the {} {:.2f}-{:.2f} A (pseudo-atomic orbitals "
           "{:.2f}-{:.2f} A), {} lattice vectors (first estimate {})".format(
-              rad.min(), rad.max(), ff["rad"].min(), ff["rad"].max(), len(R), len(ff["R"])), flush=True)
+              "pseudo-atomic orbitals" if a.nonortho else "Loewdin orbitals", frad.min(), frad.max(),
+              ff["rad"].min(), ff["rad"].max(), len(R), len(ff["R"])), flush=True)
     confirm_size(ff["name"], len(tau), len(R), len(ff["Qd"]) + len(ff["Qe"]),
-                     a.yes or len(R) <= len(ff["R"]), len(ff["Qd"]), len(ff["Qe"]),
-                     hint=", or raise --ff-tail")
+                 a.yes or len(R) <= len(ff["R"]), len(ff["Qd"]), len(ff["Qe"]),
+                 hint=", or raise --ff-tail")
     ff["R"] = R
-    kept = np.zeros(len(tau))
+    kept = np.zeros(nfun)
     for c in centres:
         lo, shape = grid.box(c["tau"], c["rad"], maxwidth=D)
         ix = np.ix_(*[(lo[i] + np.arange(shape[i])) % D[i] for i in range(3)])
         for j, m in enumerate(c["orbs"]):
-            kept[m] = float(np.sum(np.abs(c["full"][j][ix]) ** 2)) * grid.dV
-    groups = [Group(c["orbs"], c["tau"], c["rad"], full=c["full"]) for c in centres]
+            nrm = sum(float(np.sum(np.abs(fu[j][ix]) ** 2)) for fu in c["full"]) * grid.dV
+            tot = sum(float(np.sum(np.abs(fu[j]) ** 2)) for fu in c["full"]) * grid.dV
+            kept[m] = nrm / tot
     Qc = np.vstack([ff["Qd"], ff["Qe"]])
     wr = FFWriter(ff["name"], lat, tau, R, Qc, len(ff["Qd"]), a.mesh, a.ff_ecut)
-    compute(wr, grid, groups, R, [(ff["Qd"], 0), (ff["Qe"], len(ff["Qd"]))])
+    for s_ in range(ncomp):
+        groups = [Group(c["orbs"], c["tau"], c["rad"], full=c["full"][s_]) for c in centres]
+        compute(wr, grid, groups, R, [(ff["Qd"], 0), (ff["Qe"], len(ff["Qd"]))], add=s_ > 0)
+    if spatial:                                           # F_spatial (x) 1: the spin-down block
+        for iq in range(len(Qc)):
+            wr.F[iq, :, n:, n:] = wr.F[iq, :, :n, :n]
     wr.close()
-    # F(R; 0) is the overlap of orthonormal orbitals
+    # F(R; 0) is the overlap of the orbitals: delta for the Loewdin orbitals, the S(R) of the tb file for --nonortho
     F = read_ff(ff["name"])
     iq0 = int(np.argmin(np.abs(ff["Qd"]).sum(axis=1)))
-    S = np.asarray(F["F"][iq0], dtype=complex)
-    dS = max(float(np.abs(S[iR] - (np.eye(len(tau)) if not np.any(R) else 0.0)).max())
-             for iR, R in enumerate(ff["R"]))
-    return ("form factors: {} written (BSE_FF_FILE; grid {}x{}x{} per cell); norm within the radii "
-            "{:.6f}-{:.6f}; max |F(R;0) - delta| {:.1e}").format(
-                ff["name"], *grid.M, kept.min(), kept.max(), dS)
+    F0 = np.asarray(F["F"][iq0], dtype=complex)           # (nR, n, m) = F(m, n): transpose to [m, n]
+    ref = {}
+    if a.nonortho and model is not None:
+        ref = {tuple(r): sr for r, sr in zip(model["R"], model["SR"])}
+    dS = 0.0
+    for iR, Rv in enumerate(ff["R"]):
+        if a.nonortho:
+            want = ref.get(tuple(Rv), np.zeros((len(tau), len(tau))))
+        else:
+            want = np.eye(len(tau)) if not np.any(Rv) else np.zeros((len(tau), len(tau)))
+        dS = max(dS, float(np.abs(F0[iR].T - want).max()))
+    return ("form factors: {} written (BSE_FF_FILE{}; grid {}x{}x{} per cell); norm within the radii "
+            "{:.6f}-{:.6f}; max |F(R;0) - {}| {:.1e}").format(
+                ff["name"], ", with tb-SOC.dat (DFT= S): spin blocks" if soc else "", *grid.M, kept.min(),
+                kept.max(), "S(R) of the tb file" if a.nonortho else "delta", dS)
 
 
 # Fully relativistic runs: PAOFLOW's orbitals are the spinors of calc_ylmg_so (do_atwfc_proj.py), for each
@@ -925,6 +989,7 @@ def convert(pf, a, kdft):
                     ([l for l in lines if "SOC check" in l or l.startswith("time reversal")] if soc else [])))
     print("wrote {0}-{2}.dat {0}_r.dat (DFT= \"W\"), {1} basis_set-{2} (DFT= \"S\"{3}), "
           "{0}-info.txt".format(a.seedname, tbname, kind, ", non-orthogonal PAO basis" if no is not None else ""))
+    return {"R": R, "SR": None if no is None else no["SR"]}
 
 
 def pao_overlap_k(arry, attr, kcrys, soc):
@@ -1081,22 +1146,23 @@ def main():
     ap.add_argument("--npool", type=int, default=1,
                     help="number of k-point pools of the PAOFLOW run (MPI parallelization over k) [1]")
     ap.add_argument("--formfactor", action="store_true",
-                    help="also write <seedname>_ff.bin, the form factors <m,0|exp(iQ.r)|n,R> of the Loewdin orbitals "
-                         "(BSE_FF_FILE; needs --mesh; unpolarized runs only)")
+                    help="also write <seedname>_ff.bin, the form factors <m,0|exp(iQ.r)|n,R> of the orbitals of the "
+                         "tight-binding files: the Loewdin orbitals, or the pseudo-atomic orbitals with --nonortho; "
+                         "spinors for a spin-orbit run, in the order of tb-SOC.dat (BSE_FF_FILE; needs --mesh)")
     ap.add_argument("--mesh", type=int, nargs=3, default=None, metavar=("NGX", "NGY", "NGZ"),
                     help="--formfactor: the k-point mesh of the BSE (required)")
     ap.add_argument("--ff-ecut", type=float, default=100.0, help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV [100]")
     ap.add_argument("--ff-spacing", type=float, default=None,
                     help="--formfactor: real-space grid spacing, A [the FFT grid of the pw.x cutoff]")
     ap.add_argument("--ff-tail", type=float, default=1e-3,
-                    help="--formfactor: norm left outside the radius of each Loewdin orbital [1e-3] (the box-state bases: "
+                    help="--formfactor: norm left outside the radius of each orbital [1e-3] (the box-state bases: "
                          "1e-1 for standard, 3e-2 for extended, see README)")
     ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
     ap.add_argument("--format", choices=("text", "binary"), default="text", help="DFT= S file tb-NP/tb-SOC: " + FORMAT_HELP)
     ap.add_argument("--nonortho", action="store_true",
                     help="write the DFT= S file tb-<TYPE> in PAOFLOW's pseudo-atomic orbitals themselves: "
                          "H_PAO(k) = S^1/2 H S^1/2 and the overlap S(R) of the atomic orbitals, instead of the "
-                         "Loewdin orbitals with S = 1 (the DFT= W file stays orthogonal; not with --formfactor)")
+                         "Loewdin orbitals with S = 1 (the DFT= W file stays orthogonal)")
     ap.add_argument("--no-tr-sym", action="store_true",
                     help="spin-orbit runs: keep PAOFLOW's H(R) as it is, without imposing time reversal (by default "
                          "H -> (H + T H T^-1)/2 for a non-magnetic run: PAOFLOW's projected model breaks the Kramers "
@@ -1104,8 +1170,6 @@ def main():
     a = ap.parse_args()
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")
-    if a.formfactor and a.nonortho:
-        ap.error("--formfactor gives the form factors of the Loewdin orbitals, not of the PAO of --nonortho")
 
     from mpi4py import MPI
     comm = MPI.COMM_WORLD
@@ -1126,12 +1190,10 @@ def main():
         pf.projectability(pthr=a.pthr, shift=a.shift if a.shift == "auto" else float(a.shift))
         kdft = np.array(pf.data_controller.data_dicts()[0]["kpnts"]) if comm.Get_rank() == 0 else None
         pf.pao_hamiltonian(shift_type=a.shift_type)
-        if pf.data_controller.data_dicts()[1].get("dftSO", False) and a.formfactor:
-            raise SystemExit("paoflow2wtb.py: --formfactor is not available for spin-orbit runs")
         if comm.Get_rank() == 0:
-            convert(pf, a, kdft)
+            model = convert(pf, a, kdft)
             if ff is not None:
-                print(formfactors(pf, a, ff), flush=True)
+                print(formfactors(pf, a, ff, model), flush=True)
         comm.Barrier()
     except BaseException as e:
         # an exception on one rank would leave the others waiting forever
