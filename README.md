@@ -64,6 +64,7 @@ models (Wannier90, PAOFLOW-W) are text only: WanTiBEXOS has no binary layout for
 | [`dftb2wtb.py`](source/dftb2wtb.py) | DFTB+ | S | ✓ | ✓ | ✓ ³ | ✓ ⁴ | ✓ ⁴ |
 | [`siesta2wtb.py`](source/siesta2wtb.py) | SIESTA (via sisl) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`siesta2wtb-hsx.py`](source/siesta2wtb-hsx.py) | SIESTA 4 and 5 (HSX file, no sisl) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
+| [`honpas2wtb-hsx.py`](source/honpas2wtb-hsx.py) | HONPAS (HSX file, Gaussian-fitted basis) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`openmx2wtb.py`](source/openmx2wtb.py) | OpenMX | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`abacus2wtb.py`](source/abacus2wtb.py) | ABACUS (LCAO) | S | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [`cp2k2wtb.py`](source/cp2k2wtb.py) | CP2K (Quickstep) | S | ✓ | ✓ | — | ✓ | ✓ |
@@ -163,6 +164,13 @@ core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB
 - **Validated:** MoS₂ with SIESTA 5.4.2 and 4.1.5, NP, SP, non-collinear and SOC: matrices equal to `siesta2wtb.py`'s
   (1e-11 eV; 3e-6 eV for the single-precision SIESTA 4 file), bands equal to SIESTA's within 1e-4 eV; position matrix
   and form factors equal to `siesta2wtb.py`'s within 2e-10 Å and 7e-9 (SIESTA 5).
+
+### HONPAS — `honpas2wtb-hsx.py`
+
+`python honpas2wtb-hsx.py RUN.HSX --rmatrix --formfactor --mesh 45 45 1` reads the HSX, `.XV` and `.EIG` files of a
+HONPAS run (SIESTA 4.1 formats). With `HFX.UseFittedNAOs` HONPAS builds H and S with Gaussian fits of the numerical
+orbitals, so the position matrix and the form factors use the fits of the run's `nao2gto_fit.yml` (`--fit`), not
+`*.ion.xml` files. The printed `max |S(quadrature) - S(SIESTA)|` should be about 1e-4.
 
 ### OpenMX — `openmx2wtb.py`
 

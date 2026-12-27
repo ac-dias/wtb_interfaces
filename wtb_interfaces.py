@@ -217,9 +217,12 @@ def run_siesta():
     """Interactive prompt to run siesta2wtb.py"""
     print(f"\n{COLORS['blue']}--- SIESTA to Wantibexos ---{COLORS['reset']}")
     route = menu_choice("Converter", [("siesta2wtb.py: through sisl (fdf; --rmatrix, --formfactor)", "sisl"),
-                                      ("siesta2wtb-hsx.py: reads the HSX file directly, no sisl (SIESTA 4 and 5)", "hsx")], 1)
-    if route == "hsx":
-        script_path = os.path.join(SOURCE_DIR, "siesta2wtb-hsx.py")
+                                      ("siesta2wtb-hsx.py: reads the HSX file directly, no sisl (SIESTA 4 and 5)", "hsx"),
+                                      ("honpas2wtb-hsx.py: HONPAS runs (HSX file; Gaussian-fitted basis of nao2gto_fit.yml)",
+                                       "honpas")], 1)
+    if route in ("hsx", "honpas"):
+        honpas = route == "honpas"
+        script_path = os.path.join(SOURCE_DIR, "honpas2wtb-hsx.py" if honpas else "siesta2wtb-hsx.py")
         hsx = get_input("HSX file of the run (SaveHS true)", "RUN.HSX")
         outdir = get_input("Output folder (-o)", ".")
         name = get_input("Prefix of the TB file (--name)", "siesta")
@@ -227,7 +230,8 @@ def run_siesta():
         ef = get_input("Energy zero in eV (--efermi) [blank: E_F of the HSX file; SIESTA 4: of the .EIG file]", "")
         if ef:
             cmd += f" --efermi {ef}"
-        if yes_no("Also write the position matrix (--rmatrix; needs the *.ion.xml files)?"):
+        if yes_no("Also write the position matrix (--rmatrix; needs "
+                  f"{'nao2gto_fit.yml' if honpas else 'the *.ion.xml files'})?"):
             cmd += " --rmatrix"
         cmd += formfactor_options([("Real-space grid spacing in A (--ff-spacing)", "--ff-spacing", "0.15")])
         cmd += tb_format()
