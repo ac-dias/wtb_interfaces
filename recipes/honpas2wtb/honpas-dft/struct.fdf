@@ -1,0 +1,21 @@
+# MoS2 monolayer: a = 3.16 A, S at +-1.586 A from the Mo plane, 20 A of vacuum (the structure of every recipe)
+LatticeConstant 1.0 Ang
+%block LatticeVectors
+  3.1600000000 0.0000000000 0.0000000000
+  -1.5800000000 2.7366415882 0.0000000000
+  0.0000000000 0.0000000000 20.0000000000
+%endblock LatticeVectors
+
+NumberOfAtoms 3
+AtomicCoordinatesFormat Fractional
+%block AtomicCoordinatesAndAtomicSpecies
+  0.000000000000 0.000000000000 0.500000000000 1   # Mo
+  0.666666666667 0.333333333333 0.579300000000 2   # S
+  0.666666666667 0.333333333333 0.420700000000 2   # S
+%endblock AtomicCoordinatesAndAtomicSpecies
+
+NumberOfSpecies 2
+%block ChemicalSpeciesLabel
+  1   42  Mo
+  2   16  S
+%endblock ChemicalSpeciesLabel

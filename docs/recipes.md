@@ -160,6 +160,15 @@ mv tb-soc* basis_set-soc system-info-soc.txt ../out-interface/
 
 Model: `tb-soc.bin` (binary, `PARAMS_FORMAT= "binary"`). The relativistic pseudopotentials (`rel`) are needed for SOC; the `*.ion.xml` must be next to the fdf. Without sisl: `python3 ../siesta2wtb-hsx.py calc.HSX -o ../out-interface` writes `siesta-SOC.dat` (add `--rmatrix` for `siesta-SOC_r.dat`).
 
+## HONPAS (`recipes/honpas2wtb`, HSE06, NP)
+
+```bash
+cd honpas-dft && qsub run_honpas.pbs  # HSE06, HFX.UseFittedNAOs, SaveHS true
+python3 ../honpas2wtb-hsx.py calc.HSX -o ../out-interface --name honpas --rmatrix --formfactor --mesh 12 12 1
+```
+
+Model: `honpas-NP.dat`. The position matrix and form factors use the Gaussian fits of `nao2gto_fit.yml`. Inputs only: not run yet.
+
 ## YAeHMOP (`recipes/yaehmop2wtb`, extended Hückel+SOC)
 
 Needs YAeHMOP from the fork [`github.com/ac-dias/yaehmop`](https://github.com/ac-dias/yaehmop).

@@ -1,0 +1,37 @@
+# MoS2 HSE06 without spin-orbit (HONPAS), the H(R), S(R) of the run saved for honpas2wtb-hsx.py
+SystemLabel          calc
+%include struct.fdf
+
+PAO.BasisSize        DZP
+PAO.EnergyShift      0.035 Ry
+
+XC.functional        GGA
+XC.authors           HSE06               # screened hybrid (HONPAS)
+HFX.UseFittedNAOs    .true.              # the exchange uses Gaussian fits of the numerical orbitals
+HFX.DumpFitData      .true.              # nao2gto_fit.yml: the fits, needed by --rmatrix / --formfactor
+HFX.Dynamic_parallel .false.
+
+kgrid.MonkhorstPack  [12 12 1]
+MeshCutOff           350.0 Ry
+FilterCutoff         200.0 Ry
+
+MaxSCFIterations     300
+DM.MixingWeight      0.1
+DM.NumberPulay       3
+DM.Tolerance         1.d-5 eV
+DM.EnergyTolerance   1.d-6 eV
+SolutionMethod       diagon
+Diag.ParallelOverK   .true.
+ElectronicTemperature 25 meV
+
+# what honpas2wtb-hsx.py needs (calc.XV and calc.EIG are written by default)
+SaveHS               true                # calc.HSX: H(R), S(R)
+
+# HONPAS's own bands, the reference (calc.bands)
+BandLinesScale ReciprocalLatticeVectors
+%block BandLines
+1   0.0  0.0  0.0  \Gamma
+30  0.5  0.0  0.0  M
+18  0.333333333333 0.333333333333 0.0  K
+35  0.0  0.0  0.0  \Gamma
+%endblock BandLines
