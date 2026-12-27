@@ -538,7 +538,7 @@ def write_rmatrix(path, X, nspin, source):
 FF_MAGIC = b"WTBFF001"
 FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
 HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
-TOL_IMG = 1.0e-4                  # bse_q_images
+TOL_IMG = 1.0e-3                  # bse_q_images; --ff-img-tol
 
 
 def recip(lat):
@@ -790,6 +790,35 @@ def convert(rundir, outdir=".", name="turbomole", efermi=None, fmt="text", rmatr
     return cells
 
 
+# --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
+_FF_ONLY = []
+
+
+def ff_only_dir(dest):
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    the rest, so the other files already in dest are not touched"""
+    import os
+    import tempfile
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
+    _FF_ONLY.append((tmp, dest, os.getcwd()))
+    print("--ff-only: the other files are written to a temporary folder and discarded")
+    return tmp.name
+
+
+def ff_only_finish():
+    import os
+    for tmp, dest, cwd in _FF_ONLY:
+        os.chdir(cwd)
+        for f in os.listdir(tmp.name):
+            if f.endswith("_ff.bin"):
+                os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
+                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+        tmp.cleanup()
+    del _FF_ONLY[:]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("rundir", help="folder of the converged riper run (control, coord, RIPER.BANDS* or 2C.RIPER.BANDS*, "
@@ -809,7 +838,19 @@ def main():
     ap.add_argument("--ff-ecut", type=float, default=100.0,
                     help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV (periodic directions only) [100]")
     ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
+    ap.add_argument("--ff-only", action="store_true",
+        help="write only the form factor file (implies --formfactor, needs --mesh): the other "
+             "files in the output folder are not touched")
+    ap.add_argument("--ff-img-tol", type=float, default=1.0e-3,
+        help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
+             "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
     a = ap.parse_args()
+    if not a.ff_img_tol >= 0.0:
+        ap.error("--ff-img-tol must be >= 0")
+    globals()["TOL_IMG"] = a.ff_img_tol
+    if a.ff_only:
+        a.formfactor, a.rmatrix, a.format = True, False, "binary"
+        a.outdir = ff_only_dir(a.outdir)
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ")
     convert(a.rundir, a.outdir, a.name, a.efermi, a.format, a.rmatrix, a.mesh if a.formfactor else None,
@@ -818,3 +859,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    ff_only_finish()

@@ -259,7 +259,7 @@ class BinaryWriter(object):
 FF_MAGIC = b"WTBFF001"
 FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
 HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
-TOL_IMG = 1.0e-4                  # bse_q_images
+TOL_IMG = 1.0e-3                  # bse_q_images; --ff-img-tol
 
 
 def recip(lat):
@@ -523,6 +523,35 @@ def write_tb_binary(tshs, sptype2, scs, fermi):
 
 #inputfdf=  './teste-honpas/mos2.fdf'
 
+# --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
+_FF_ONLY = []
+
+
+def ff_only_dir(dest):
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    the rest, so the other files already in dest are not touched"""
+    import os
+    import tempfile
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
+    _FF_ONLY.append((tmp, dest, os.getcwd()))
+    print("--ff-only: the other files are written to a temporary folder and discarded")
+    return tmp.name
+
+
+def ff_only_finish():
+    import os
+    for tmp, dest, cwd in _FF_ONLY:
+        os.chdir(cwd)
+        for f in os.listdir(tmp.name):
+            if f.endswith("_ff.bin"):
+                os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
+                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+        tmp.cleanup()
+    del _FF_ONLY[:]
+
+
 _ap = argparse.ArgumentParser(
     description="SIESTA (via sisl) -> WanTiBEXOS tight-binding input (DFT= \"S\"): H(R) and S(R) of the run "
                 "(tb-NP/SP/SOC), basis_set-*, system-info-*.txt; optionally the position matrix and form factors.",
@@ -554,7 +583,20 @@ _ap.add_argument("--ff-spacing", type=float, default=0.15,
                  help="--formfactor: real-space grid spacing, Angstrom [0.15]")
 _ap.add_argument("--yes", action="store_true",
                  help="--formfactor: do not ask before writing a form factor file larger than 1 GB")
+_ap.add_argument("--ff-only", action="store_true",
+    help="write only the form factor file (implies --formfactor, needs --mesh): the other "
+         "files in the output folder are not touched")
+_ap.add_argument("--ff-img-tol", type=float, default=1.0e-3,
+    help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
+             "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
 _args = _ap.parse_args()
+if not _args.ff_img_tol >= 0.0:
+    _ap.error("--ff-img-tol must be >= 0")
+globals()["TOL_IMG"] = _args.ff_img_tol
+if _args.ff_only:
+    _args.formfactor, _args.rmatrix, _args.format = True, False, "binary"
+    _args.fdf = os.path.abspath(_args.fdf)
+    os.chdir(ff_only_dir("."))
 inputfdf = _args.fdf
 tbformat = _args.format
 rmatrix = _args.rmatrix
@@ -1078,3 +1120,5 @@ if rmatrix:
  dS = np.abs(Ssiesta - Sq).max()
  write_rmatrix("tb-%s_r.dat" % suffix, tshs.geometry, X, nspin, inputfdf)
  print("tb-%s_r.dat written (BSE_CENTER_FILE); max |S(quadrature) - S(SIESTA)| = %.1e" % (suffix, dS))
+
+ff_only_finish()

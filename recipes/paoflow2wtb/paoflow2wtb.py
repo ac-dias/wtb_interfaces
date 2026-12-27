@@ -345,7 +345,7 @@ def write_basis_set(path, orbitals, spins=(0,)):
 FF_MAGIC = b"WTBFF001"
 FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
 HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
-TOL_IMG = 1.0e-4                  # bse_q_images
+TOL_IMG = 1.0e-3                  # bse_q_images; --ff-img-tol
 
 
 def recip(lat):
@@ -1124,6 +1124,35 @@ def soc_checks(R, HR):
             "SOC check, size of the spin-flip blocks: max |H_ud| {:.4f} eV".format(float(np.abs(ud).max()))]
 
 
+# --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
+_FF_ONLY = []
+
+
+def ff_only_dir(dest):
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    the rest, so the other files already in dest are not touched"""
+    import os
+    import tempfile
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
+    _FF_ONLY.append((tmp, dest, os.getcwd()))
+    print("--ff-only: the other files are written to a temporary folder and discarded")
+    return tmp.name
+
+
+def ff_only_finish():
+    import os
+    for tmp, dest, cwd in _FF_ONLY:
+        os.chdir(cwd)
+        for f in os.listdir(tmp.name):
+            if f.endswith("_ff.bin"):
+                os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
+                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+        tmp.cleanup()
+    del _FF_ONLY[:]
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Quantum ESPRESSO + PAOFLOW -> WanTiBEXOS input: projects the pw.x run onto atomic orbitals "
@@ -1167,12 +1196,29 @@ def main():
                     help="spin-orbit runs: keep PAOFLOW's H(R) as it is, without imposing time reversal (by default "
                          "H -> (H + T H T^-1)/2 for a non-magnetic run: PAOFLOW's projected model breaks the Kramers "
                          "degeneracy by some meV)")
+    ap.add_argument("--ff-only", action="store_true",
+        help="write only the form factor file (implies --formfactor, needs --mesh): the other "
+             "files in the output folder are not touched")
+    ap.add_argument("--ff-img-tol", type=float, default=1.0e-3,
+        help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
+             "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
     a = ap.parse_args()
+    if not a.ff_img_tol >= 0.0:
+        ap.error("--ff-img-tol must be >= 0")
+    globals()["TOL_IMG"] = a.ff_img_tol
+    if a.ff_only:
+        a.formfactor = True
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")
 
     from mpi4py import MPI
     comm = MPI.COMM_WORLD
+    if a.ff_only:                       # run inside a temporary folder next to <seedname>_ff.bin
+        a.savedir = os.path.abspath(a.savedir)
+        a.basispath = None if a.basispath is None else os.path.abspath(a.basispath)
+        seeddir, a.seedname = os.path.split(os.path.abspath(a.seedname))
+        a.format = "binary"
+        os.chdir(comm.bcast(ff_only_dir(seeddir) if comm.Get_rank() == 0 else None, root=0))
     try:
         from PAOFLOW import PAOFLOW
         pf = PAOFLOW.PAOFLOW(savedir=a.savedir, outputdir="paoflow2wtb.out", npool=a.npool,
@@ -1205,4 +1251,6 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    status = main()
+    ff_only_finish()
+    sys.exit(status)

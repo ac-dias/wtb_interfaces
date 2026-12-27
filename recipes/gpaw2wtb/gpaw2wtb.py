@@ -438,7 +438,7 @@ def write_rmatrix(path, X, nspin, source):
 FF_MAGIC = b"WTBFF001"
 FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
 HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
-TOL_IMG = 1.0e-4                  # bse_q_images
+TOL_IMG = 1.0e-3                  # bse_q_images; --ff-img-tol
 
 
 def recip(lat):
@@ -805,10 +805,43 @@ def write_basis(path, labels, spins):
                         f"{orbital_name(l, m)}\n")
 
 
+# --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
+_FF_ONLY = []
+
+
+def ff_only_dir(dest):
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    the rest, so the other files already in dest are not touched"""
+    import os
+    import tempfile
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
+    _FF_ONLY.append((tmp, dest, os.getcwd()))
+    print("--ff-only: the other files are written to a temporary folder and discarded")
+    return tmp.name
+
+
+def ff_only_finish():
+    import os
+    for tmp, dest, cwd in _FF_ONLY:
+        os.chdir(cwd)
+        for f in os.listdir(tmp.name):
+            if f.endswith("_ff.bin"):
+                os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
+                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+        tmp.cleanup()
+    del _FF_ONLY[:]
+
+
 def export(calc, outdir=".", name="gpaw", efermi=None, alias_tol=1e-6, rmatrix=False, formfactor=None,
-           ff_ecut=100.0, ff_spacing=0.15, yes=False, paw_correction=False, soc=False, fmt="text"):
+           ff_ecut=100.0, ff_spacing=0.15, yes=False, paw_correction=False, soc=False, fmt="text", ff_only=False):
     """Writes the files for a converged LCAO calculation (see the module docstring); returns
     {R: (H(R) - E_F S(R) in eV, S(R))}"""
+    if ff_only:                 # only the *_ff.bin reaches outdir
+        if formfactor is None:
+            raise SystemExit("ff_only needs formfactor=(NGX, NGY, NGZ)")
+        outdir, rmatrix, fmt = ff_only_dir(outdir), False, "binary"
     from gpaw.mpi import world
     cells, N, alias, labels, S0, paw = real_space(calc, with_soc=soc)
     if world.rank != 0:
@@ -859,6 +892,7 @@ def export(calc, outdir=".", name="gpaw", efermi=None, alias_tol=1e-6, rmatrix=F
         grid, dS = formfactor_file(ffile, atoms, sites, cells0, kind, tuple(formfactor), ff_ecut, ff_spacing, yes)
         print(f"written: {ffile} (BSE_FF_FILE; grid {grid.M[0]}x{grid.M[1]}x{grid.M[2]} per cell; pseudo basis "
               f"functions, no PAW correction); max |F(R;0) - S0(GPAW)| = {dS:.1e}")
+    ff_only_finish()
     return cells
 
 
@@ -883,13 +917,24 @@ def main():
                          "through the projections) to the scalar H of a spin-unpolarized run and write a SOC file "
                          "(2n x 2n, spin up block first) [off]")
     ap.add_argument("--format", choices=("text", "binary"), default="text", help=FORMAT_HELP)
+    ap.add_argument("--ff-only", action="store_true",
+        help="write only the form factor file (implies --formfactor, needs --mesh): the other "
+             "files in the output folder are not touched")
+    ap.add_argument("--ff-img-tol", type=float, default=1.0e-3,
+        help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
+             "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
     a = ap.parse_args()
+    if not a.ff_img_tol >= 0.0:
+        ap.error("--ff-img-tol must be >= 0")
+    globals()["TOL_IMG"] = a.ff_img_tol
+    if a.ff_only:
+        a.formfactor = True
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ")
     from gpaw import GPAW
     calc = GPAW(a.gpw, txt=None)
     export(calc, a.outdir, a.name, a.efermi, rmatrix=a.rmatrix, formfactor=a.mesh if a.formfactor else None,
-           ff_ecut=a.ff_ecut, ff_spacing=a.ff_spacing, yes=a.yes, paw_correction=a.paw_correction, soc=a.soc, fmt=a.format)
+           ff_ecut=a.ff_ecut, ff_spacing=a.ff_spacing, yes=a.yes, paw_correction=a.paw_correction, soc=a.soc, fmt=a.format, ff_only=a.ff_only)
 
 
 if __name__ == "__main__":

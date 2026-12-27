@@ -1331,7 +1331,7 @@ def write_rmatrix(path, X, nspin, source):
 FF_MAGIC = b"WTBFF001"
 FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
 HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
-TOL_IMG = 1.0e-4                  # bse_q_images
+TOL_IMG = 1.0e-3                  # bse_q_images; --ff-img-tol
 
 
 def recip(lat):
@@ -1497,6 +1497,35 @@ def formfactor_file(path, xyz, cell, sites, cells, kind, mesh, ecut, spacing, ye
 
 
 
+# --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
+_FF_ONLY = []
+
+
+def ff_only_dir(dest):
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    the rest, so the other files already in dest are not touched"""
+    import os
+    import tempfile
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
+    _FF_ONLY.append((tmp, dest, os.getcwd()))
+    print("--ff-only: the other files are written to a temporary folder and discarded")
+    return tmp.name
+
+
+def ff_only_finish():
+    import os
+    for tmp, dest, cwd in _FF_ONLY:
+        os.chdir(cwd)
+        for f in os.listdir(tmp.name):
+            if f.endswith("_ff.bin"):
+                os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
+                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+        tmp.cleanup()
+    del _FF_ONLY[:]
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="FHI-aims -> WanTiBEXOS tight-binding input (DFT= \"S\"). Three modes (choose one): "
@@ -1547,7 +1576,22 @@ def main():
     parser.add_argument('--polarization', choices=['np', 'sp'], default='np', help='--wtb: np (spin unpolarized) or sp (spin polarized: up and down blocks on the diagonal) [np]')
 
     parser.add_argument("--format", choices=("text", "binary"), default="text", help="--wtb/--realspace: " + FORMAT_HELP)
+    parser.add_argument("--ff-only", action="store_true",
+        help="write only the form factor file (implies --formfactor, needs --mesh): the other "
+             "files in the output folder are not touched")
+    parser.add_argument("--ff-img-tol", type=float, default=1.0e-3,
+        help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
+             "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
     args = parser.parse_args()
+    if not args.ff_img_tol >= 0.0:
+        parser.error("--ff-img-tol must be >= 0")
+    globals()["TOL_IMG"] = args.ff_img_tol
+    if args.ff_only:
+        if not args.realspace:
+            parser.error("--ff-only works with --realspace")
+        args.formfactor, args.rmatrix, args.format = True, False, "binary"
+        args.directory = os.path.abspath(args.directory)
+        os.chdir(ff_only_dir("."))
     if (args.kpoints or args.wtb) and args.nk is None:
         parser.error("--nk is required with --kpoints and --wtb")
 
@@ -1580,3 +1624,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    ff_only_finish()

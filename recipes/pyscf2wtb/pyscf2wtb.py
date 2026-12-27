@@ -226,7 +226,7 @@ def write_rmatrix(path, X, nspin, source):
 FF_MAGIC = b"WTBFF001"
 FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
 HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
-TOL_IMG = 1.0e-4                  # bse_q_images
+TOL_IMG = 1.0e-3                  # bse_q_images; --ff-img-tol
 
 
 def recip(lat):
@@ -660,10 +660,43 @@ def write_basis(path, labels, spins):
 
 
 # ------------------------------------------------------------------ export
+# --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
+_FF_ONLY = []
+
+
+def ff_only_dir(dest):
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    the rest, so the other files already in dest are not touched"""
+    import os
+    import tempfile
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
+    _FF_ONLY.append((tmp, dest, os.getcwd()))
+    print("--ff-only: the other files are written to a temporary folder and discarded")
+    return tmp.name
+
+
+def ff_only_finish():
+    import os
+    for tmp, dest, cwd in _FF_ONLY:
+        os.chdir(cwd)
+        for f in os.listdir(tmp.name):
+            if f.endswith("_ff.bin"):
+                os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
+                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+        tmp.cleanup()
+    del _FF_ONLY[:]
+
+
 def export(mf, outdir=".", name="pyscf", efermi=None, rmatrix=False, formfactor=None, ff_ecut=100.0,
-           ff_spacing=0.2, yes=False, alias_tol=1e-5, ff_tol=1e-6, ff_method="analytic", fmt="text"):
+           ff_spacing=0.2, yes=False, alias_tol=1e-5, ff_tol=1e-6, ff_method="analytic", fmt="text", ff_only=False):
     """Writes the files for a converged k-point SCF mf (see the module docstring). formfactor: the
     BSE k mesh (NGX, NGY, NGZ) or None. Returns {R: (H(R) - E0 S(R) in eV, S(R))}."""
+    if ff_only:                 # only the *_ff.bin reaches outdir
+        if formfactor is None:
+            raise SystemExit("ff_only needs formfactor=(NGX, NGY, NGZ)")
+        outdir, rmatrix, fmt = ff_only_dir(outdir), False, "binary"
     cell = mf.cell
     kind = kind_of(mf)
     HR, SR_ft, N = real_space(mf, kind)
@@ -705,6 +738,7 @@ def export(mf, outdir=".", name="pyscf", efermi=None, rmatrix=False, formfactor=
             grid, dS = formfactor_file(ffile, cell, cells, kind, tuple(formfactor), ff_ecut, ff_spacing, yes, ff_tol)
             how = f"grid {grid.M[0]}x{grid.M[1]}x{grid.M[2]} per cell"
         print(f"written: {ffile} (BSE_FF_FILE; {how}); max |F(R;0) - S(R)| = {dS:.1e}")
+    ff_only_finish()
     return cells
 
 
@@ -752,12 +786,23 @@ def main():
                          "grid of the other interfaces [analytic]")
     ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
     ap.add_argument("--format", choices=("text", "binary"), default="text", help=FORMAT_HELP)
+    ap.add_argument("--ff-only", action="store_true",
+        help="write only the form factor file (implies --formfactor, needs --mesh): the other "
+             "files in the output folder are not touched")
+    ap.add_argument("--ff-img-tol", type=float, default=1.0e-3,
+        help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
+             "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
     a = ap.parse_args()
+    if not a.ff_img_tol >= 0.0:
+        ap.error("--ff-img-tol must be >= 0")
+    globals()["TOL_IMG"] = a.ff_img_tol
+    if a.ff_only:
+        a.formfactor = True
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ")
     mf = from_chkfile(a.chkfile, a.xc, a.df)
     export(mf, a.outdir, a.name, a.efermi, a.rmatrix, a.mesh if a.formfactor else None, a.ff_ecut,
-           a.ff_spacing, a.yes, ff_method=a.ff_method, fmt=a.format)
+           a.ff_spacing, a.yes, ff_method=a.ff_method, fmt=a.format, ff_only=a.ff_only)
 
 
 if __name__ == "__main__":
