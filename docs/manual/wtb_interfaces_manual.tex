@@ -133,6 +133,7 @@ script & code & model & NP & SP & \soc & $\br$ matrix & form factors & route to 
 \file{dftb2wtb.py}      & DFTB+                & S   & \checkmark & \checkmark & \checkmark$^c$ & \checkmark$^d$ & \checkmark$^d$ & real space\\
 \file{siesta2wtb.py}    & SIESTA (sisl)        & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
 \file{siesta2wtb-hsx.py} & SIESTA 4, 5 (HSX)   & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
+\file{honpas2wtb-hsx.py} & HONPAS (HSX)        & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
 \file{openmx2wtb.py}    & OpenMX               & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
 \file{abacus2wtb.py}    & ABACUS (LCAO)        & S   & \checkmark & \checkmark & \checkmark & \checkmark & \checkmark & real space\\
 \file{cp2k2wtb.py}      & CP2K                 & S   & \checkmark & \checkmark & ---        & \checkmark & \checkmark & real space\\
@@ -610,6 +611,22 @@ from the positions of the \file{.XV}); overlap of the quadrature against SIESTA'
 $3.5\times10^{-5}$ (grid 0.15~\AA).
 
 \options{siesta2wtb-hsx}
+
+\subsubsection*{HONPAS: \file{honpas2wtb-hsx.py}}\label{sec:honpas}
+
+\code{python honpas2wtb-hsx.py RUN.HSX} is \file{siesta2wtb-hsx.py} for HONPAS (built on SIESTA 4.1: HSX version 0, cell and
+positions from the \file{.XV}, Fermi level from the \file{.EIG}). $H(\bR)$, $S(\bR)$ and \file{basis\_set} are the same;
+what differs is the basis of \code{-{}-rmatrix} and \code{-{}-formfactor}. With \code{HFX.UseFittedNAOs} (hybrid
+functionals) HONPAS replaces the numerical orbitals by Gaussian fits,
+$\phi(\mathbf r)=N\,r^l\sum_i c_i e^{-\alpha_i r^2}\,Y_{lm}$, and $H$ and $S$ refer to them: the converter reads the
+$(\alpha_i,c_i)$ from the \file{nao2gto\_fit.yml} the run writes (\code{-{}-fit}; default: that file next to the HSX), not
+from \file{*.ion.xml} files. A run without fitted orbitals is a job for \file{siesta2wtb-hsx.py}.
+
+\textbf{Check.} The printed $\max|S(\mathrm{quadrature})-S(\mathrm{SIESTA})|$ should be about $10^{-4}$. On a SiC
+bilayer (HSE06, DZP, 52 orbitals) it is $1.2\times10^{-4}$ with the fitted orbitals and $0.1$ with the numerical ones;
+$F(\bR;0)$ against $S$: $1.2\times10^{-4}$.
+
+\options{honpas2wtb-hsx}
 
 % ------------------------------------------------------------------
 \subsection{OpenMX --- \file{openmx2wtb.py}}
@@ -1387,6 +1404,16 @@ The file (\file{*\_ff.bin}, read with \code{BSE\_FF\_FILE}) holds two sets of $\
 Only the lattice vectors $\bR$ for which some pair of orbitals is closer than the sum of their radii are kept. The size
 of the file is known before anything is computed; above 1 GB the scripts ask before going on (or stop when they cannot
 ask), unless \code{-{}-yes} is given. The values are stored in single precision.
+
+\subsection{Only the form factors: \code{-{}-ff-only}}\label{sec:ff-only}
+
+The form factors are the only output that depends on the BSE k mesh: $H(\bR)$, $S(\bR)$, \file{basis\_set} and the
+position matrix are real-space quantities. A file written for a mesh also serves every mesh that divides it. For another
+(denser) mesh, repeat the command with the new \code{-{}-mesh} and \code{-{}-ff-only}: every converter with
+\code{-{}-formfactor} accepts it and writes only the \file{*\_ff.bin} (which replaces one of the same name); the other
+files of the output folder are not touched. The model is still read and converted, into a temporary folder that is
+deleted at the end; \code{-{}-rmatrix} is skipped. \file{lowdin2wtb.py} needs \code{-{}-formfactor FF\_BIN} (the form
+factors it transforms).
 
 \subsection{How they are obtained}
 

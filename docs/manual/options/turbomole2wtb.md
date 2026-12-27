@@ -11,3 +11,4 @@
 | `--mesh` | `NGX NGY NGZ` | `--formfactor`: the k-point mesh of the BSE (required) |
 | `--ff-ecut` | `FF_ECUT` | `--formfactor`: exchange term up to hbar^2 G^2/2m &lt;= this, eV (periodic directions only) [100] |
 | `--yes` | — | `--formfactor`: write the file even when it exceeds 1 GB |
+| `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |

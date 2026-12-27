@@ -593,27 +593,28 @@ def main_sp(a):
               "but the two spin channels then describe different orbitals (no one-to-one up/down pairs, e.g. for "
               "the magnetic moment per orbital, spin flips or the comparison of the channels); consider redoing the "
               "wannierization with the same projections and num_wann in both runs".format(up, nu, dn, nd))
-    out = "{}-SP.dat".format(prefix)
-    write_params(out, lat_u, a.efermi, [up + "_hr.dat", dn + "_hr.dat"], "SP")
-    print("wrote {} (type SP: {} up functions from {}_hr.dat, then {} down from {}_hr.dat; DFT= \"W\", "
-          "PARAMS_FILE)".format(out, nu, up, nd, dn))
-    chans = []
-    for seed, nw, spin in ((up, nu, 1), (dn, nd, -1)):
-        proj = read_nnkp_projections(seed + ".nnkp") if os.path.exists(seed + ".nnkp") else []
-        if len(proj) != nw:
-            print("basis_set-SP not written: {}.nnkp missing, without projections or with {} projections for {} "
-                  "functions".format(seed, len(proj), nw))
-            chans = None
-            break
-        chans.append((proj, read_wout_atoms(seed + ".wout"), spin))
-    if chans:
-        nx = write_basis_set_sp("basis_set-SP", lat_u, chans)
-        print("wrote basis_set-SP ({} up + {} down functions, {} on no atom: species X)".format(nu, nd, nx))
-    if os.path.exists(up + "_r.dat") and os.path.exists(dn + "_r.dat"):
-        nR = write_rdat_sp("{}-SP_r.dat".format(prefix), read_rdat(up + "_r.dat"), read_rdat(dn + "_r.dat"), nu, nd)
-        print("wrote {}-SP_r.dat (block-diagonal position matrix, {} R vectors; BSE_CENTER_FILE)".format(prefix, nR))
-    else:
-        print("no {0}_r.dat and {1}_r.dat (write_rmn = .true.): {2}-SP_r.dat not written".format(up, dn, prefix))
+    if not a.ff_only:
+        out = "{}-SP.dat".format(prefix)
+        write_params(out, lat_u, a.efermi, [up + "_hr.dat", dn + "_hr.dat"], "SP")
+        print("wrote {} (type SP: {} up functions from {}_hr.dat, then {} down from {}_hr.dat; DFT= \"W\", "
+              "PARAMS_FILE)".format(out, nu, up, nd, dn))
+        chans = []
+        for seed, nw, spin in ((up, nu, 1), (dn, nd, -1)):
+            proj = read_nnkp_projections(seed + ".nnkp") if os.path.exists(seed + ".nnkp") else []
+            if len(proj) != nw:
+                print("basis_set-SP not written: {}.nnkp missing, without projections or with {} projections for {} "
+                      "functions".format(seed, len(proj), nw))
+                chans = None
+                break
+            chans.append((proj, read_wout_atoms(seed + ".wout"), spin))
+        if chans:
+            nx = write_basis_set_sp("basis_set-SP", lat_u, chans)
+            print("wrote basis_set-SP ({} up + {} down functions, {} on no atom: species X)".format(nu, nd, nx))
+        if os.path.exists(up + "_r.dat") and os.path.exists(dn + "_r.dat"):
+            nR = write_rdat_sp("{}-SP_r.dat".format(prefix), read_rdat(up + "_r.dat"), read_rdat(dn + "_r.dat"), nu, nd)
+            print("wrote {}-SP_r.dat (block-diagonal position matrix, {} R vectors; BSE_CENTER_FILE)".format(prefix, nR))
+        else:
+            print("no {0}_r.dat and {1}_r.dat (write_rmn = .true.): {2}-SP_r.dat not written".format(up, dn, prefix))
     if not a.formfactor:
         return 0
 
@@ -734,7 +735,12 @@ def main():
     ap.add_argument("--ff-ecut", type=float, default=100.0, help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV [100]")
     ap.add_argument("--ff-radius", type=float, default=5.0, help="--formfactor: each Wannier function is cut at this many sqrt(spread) from its centre [5.0]")
     ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
+    ap.add_argument("--ff-only", action="store_true",
+        help="write only the form factor file (implies --formfactor, needs --mesh): the other "
+             "files in the output folder are not touched")
     a = ap.parse_args()
+    if a.ff_only:
+        a.formfactor = True
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")
     if a.down is not None:
@@ -758,28 +764,29 @@ def main():
         if any((len(r) == 1 and r[0] != "1") or (len(r) == 3 and r != ["0", "0", "0"]) for r in rows):
             print("warning: {}_wsvec.dat has images other than R itself (use_ws_distance); "
                   "WanTiBEXOS does not apply them".format(seed))
-    if a.type == "auto":
-        kind, why = model_type(seed)
-    else:
-        kind, why = a.type, "--type"
-    write_params("{}-{}.dat".format(seed, kind), lat, a.efermi, seed + "_hr.dat", kind)
-    print("wrote {0}-{1}.dat (type {1}, from {2}; DFT= \"W\", PARAMS_FILE); BSE_CENTER_FILE: {0}_r.dat".format(
-        seed, kind, why))
-    bs = "basis_set-" + kind
-    if not os.path.exists(seed + ".nnkp"):
-        print("{} not written: no {}.nnkp (wannier90 -pp)".format(bs, seed))
-    else:
-        proj = read_nnkp_projections(seed + ".nnkp")
-        if not proj:
-            print("{} not written: {}.nnkp has no projections (auto_projections)".format(bs, seed))
-        elif len(proj) != nw:
-            print("{} not written: {}.nnkp has {} projections, the model {} functions".format(
-                bs, seed, len(proj), nw))
+    if not a.ff_only:
+        if a.type == "auto":
+            kind, why = model_type(seed)
         else:
-            nx = write_basis_set(bs, lat, proj, read_wout_atoms(seed + ".wout"))
-            print("wrote {} ({} functions, {} on no atom: species X{})".format(
-                bs, nw, nx, "; spinors in Wannier90's order, up and down alternating per projection"
-                if kind == "SOC" else ""))
+            kind, why = a.type, "--type"
+        write_params("{}-{}.dat".format(seed, kind), lat, a.efermi, seed + "_hr.dat", kind)
+        print("wrote {0}-{1}.dat (type {1}, from {2}; DFT= \"W\", PARAMS_FILE); BSE_CENTER_FILE: {0}_r.dat".format(
+            seed, kind, why))
+        bs = "basis_set-" + kind
+        if not os.path.exists(seed + ".nnkp"):
+            print("{} not written: no {}.nnkp (wannier90 -pp)".format(bs, seed))
+        else:
+            proj = read_nnkp_projections(seed + ".nnkp")
+            if not proj:
+                print("{} not written: {}.nnkp has no projections (auto_projections)".format(bs, seed))
+            elif len(proj) != nw:
+                print("{} not written: {}.nnkp has {} projections, the model {} functions".format(
+                    bs, seed, len(proj), nw))
+            else:
+                nx = write_basis_set(bs, lat, proj, read_wout_atoms(seed + ".wout"))
+                print("wrote {} ({} functions, {} on no atom: species X{})".format(
+                    bs, nw, nx, "; spinors in Wannier90's order, up and down alternating per projection"
+                    if kind == "SOC" else ""))
     if not a.formfactor:
         return 0
 

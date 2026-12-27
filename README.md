@@ -350,6 +350,14 @@ its code: sisl (SIESTA, `siesta2wtb.py`; `siesta2wtb-hsx.py` needs only numpy), 
 runs with GPAW's Python) and PAOFLOW with mpi4py (`paoflow2wtb.py`, runs in PAOFLOW's environment). See
 [`requirements.txt`](requirements.txt).
 
+### Regenerating only the form factors: `--ff-only`
+
+The form factors are the only output that depends on the BSE k mesh. Every converter with `--formfactor` also has
+`--ff-only`: run the same command with the new `--mesh` and `--ff-only`, and only the `*_ff.bin` is written (it
+replaces the old one of the same name); H(R), S(R), `basis_set-*` and the position matrix are not touched. The model
+is still read and converted, into a temporary folder that is deleted at the end. `lowdin2wtb.py` needs
+`--formfactor FF_BIN` with it.
+
 ## Usage
 
 Every converter is a standalone script; `--help` explains every option:

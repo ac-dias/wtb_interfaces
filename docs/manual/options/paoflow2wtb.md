@@ -19,3 +19,4 @@
 | `--format` | `text|binary` | DFT= S file tb-NP/tb-SOC: layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
 | `--nonortho` | — | write the DFT= S file tb-&lt;TYPE&gt; in PAOFLOW's pseudo-atomic orbitals themselves: H_PAO(k) = S^1/2 H S^1/2 and the overlap S(R) of the atomic orbitals, instead of the Loewdin orbitals with S = 1 (the DFT= W file stays orthogonal) |
 | `--no-tr-sym` | — | spin-orbit runs: keep PAOFLOW's H(R) as it is, without imposing time reversal (by default H -&gt; (H + T H T^-1)/2 for a non-magnetic run: PAOFLOW's projected model breaks the Kramers degeneracy by some meV) |
+| `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |

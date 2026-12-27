@@ -63,6 +63,8 @@ Each interface then needs the Python packages of its code:
 
 -   `siesta2wtb.py`: **sisl** ($\ge 0.14$);
 
+-   `honpas2wtb-hsx.py`: numpy (scipy for `--rmatrix`/`--formfactor`);
+
 -   `phonopy2wtb.py`: **phonopy**;
 
 -   `pyscf2wtb.py`, `turbomole2wtb.py`, `crystal2wtb-soc.py` (and `crystal2wtb.py` with `--rmatrix`/`--formfactor`): **PySCF** ($\ge 2.6$ for the GTH SOC potentials); see the table below;

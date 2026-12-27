@@ -24,6 +24,14 @@ The file (`*_ff.bin`, read with `BSE_FF_FILE`) holds two sets of $\mathbf{Q}$:
 
 Only the lattice vectors $\mathbf{R}$ for which some pair of orbitals is closer than the sum of their radii are kept. The size of the file is known before anything is computed; above 1 GB the scripts ask before going on (or stop when they cannot ask), unless `--yes` is given. The values are stored in single precision.
 
+## Only the form factors: `--ff-only` { #sec-ff-only }
+
+The form factors are the only output that depends on the BSE k mesh: $H(\mathbf R)$, $S(\mathbf R)$, `basis_set` and the position matrix are real-space quantities. A file written for a mesh also serves every mesh that divides it. For another (denser) mesh, repeat the command with the new `--mesh` and `--ff-only`: every converter with `--formfactor` accepts it and writes only the `*_ff.bin` (which replaces one of the same name); the other files of the output folder are not touched. The model is still read and converted, into a temporary folder that is deleted at the end; `--rmatrix` is skipped. `lowdin2wtb.py` needs `--formfactor FF_BIN` (the form factors it transforms).
+
+```bash
+python3 siesta2wtb-hsx.py RUN.HSX --formfactor --mesh 24 24 1 --ff-only
+```
+
 ## How they are obtained
 
 Real-space grid

@@ -33,3 +33,17 @@ The HSX file holds everything the model needs in SIESTA 5 (HSX versions 1 and 2:
 ### Options of `siesta2wtb-hsx.py`
 
 --8<-- "siesta2wtb-hsx.md"
+
+## HONPAS: `honpas2wtb-hsx.py` { #sec-honpas }
+
+`python honpas2wtb-hsx.py RUN.HSX` is `siesta2wtb-hsx.py` for HONPAS (built on SIESTA 4.1: HSX version 0, cell and positions from the `.XV`, Fermi level from the `.EIG`). $H(\mathbf R)$, $S(\mathbf R)$ and `basis_set` are the same; what differs is the basis of `--rmatrix` and `--formfactor`. With `HFX.UseFittedNAOs` (hybrid functionals) HONPAS replaces the numerical orbitals by Gaussian fits, $\phi(\mathbf r)=N\,r^l\sum_i c_i e^{-\alpha_i r^2}\,Y_{lm}$, and $H$ and $S$ refer to them: the converter reads the $(\alpha_i,c_i)$ from the `nao2gto_fit.yml` the run writes (`--fit`; default: that file next to the HSX), not from `*.ion.xml` files. A run without fitted orbitals is a job for `siesta2wtb-hsx.py`.
+
+```bash
+python3 honpas2wtb-hsx.py RUN.HSX -o wtb --rmatrix --formfactor --mesh 45 45 1
+```
+
+**Check.** The printed `max |S(quadrature) - S(SIESTA)|` should be about $10^{-4}$. On a SiC bilayer (HSE06, DZP, 52 orbitals) it is $1.2\times10^{-4}$ with the fitted orbitals and $0.1$ with the numerical ones; $F(\mathbf R;0)$ against $S$: $1.2\times10^{-4}$.
+
+### Options of `honpas2wtb-hsx.py`
+
+--8<-- "honpas2wtb-hsx.md"

@@ -97,6 +97,8 @@ def formfactor_options(extra):
             opts += f" {flag} {val}"
     if yes_no("Write it even if larger than 1 GB, without asking (--yes)?"):
         opts += " --yes"
+    if yes_no("Only the form factors, without rewriting the other files (--ff-only)?"):
+        opts += " --ff-only"
     return opts
 
 def tb_format():

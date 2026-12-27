@@ -980,6 +980,35 @@ def basis_integrals(args, data, out_dim, output_file):
         print(f"   [INFO] Created {ffile} (BSE_FF_FILE; analytic); max |F(R;0) - S(R)| = {dF:.1e} (printed S)")
 
 
+# --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
+_FF_ONLY = []
+
+
+def ff_only_dir(dest):
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    the rest, so the other files already in dest are not touched"""
+    import os
+    import tempfile
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
+    _FF_ONLY.append((tmp, dest, os.getcwd()))
+    print("--ff-only: the other files are written to a temporary folder and discarded")
+    return tmp.name
+
+
+def ff_only_finish():
+    import os
+    for tmp, dest, cwd in _FF_ONLY:
+        os.chdir(cwd)
+        for f in os.listdir(tmp.name):
+            if f.endswith("_ff.bin"):
+                os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
+                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+        tmp.cleanup()
+    del _FF_ONLY[:]
+
+
 # ================= MAIN EXECUTION =================
 
 if __name__ == "__main__":
@@ -1040,7 +1069,12 @@ if __name__ == "__main__":
 
     # Parse Arguments
     parser.add_argument("--format", choices=("text", "binary"), default="text", help=FORMAT_HELP)
+    parser.add_argument("--ff-only", action="store_true",
+        help="write only the form factor file (implies --formfactor, needs --mesh): the other "
+             "files in the output folder are not touched")
     args = parser.parse_args()
+    if args.ff_only:
+        args.formfactor, args.rmatrix, args.format = True, False, "binary"
     if (args.rmatrix or args.formfactor) and not args.d12:
         parser.error("--rmatrix and --formfactor need --d12 (the CRYSTAL input with the basis set)")
     if args.formfactor and args.mesh is None:
@@ -1052,6 +1086,9 @@ if __name__ == "__main__":
     else:
         base_name = os.path.splitext(args.file)[0]
         output_file = f"{base_name}_tb.ham"
+    if args.ff_only:
+        output_file = os.path.join(ff_only_dir(os.path.dirname(os.path.abspath(output_file))),
+                                   os.path.basename(output_file))
 
     # Print Header
     print_header()
@@ -1068,3 +1105,4 @@ if __name__ == "__main__":
     
     # Print Footer
     print_footer(output_file_tb, final_dim, final_cells)
+    ff_only_finish()

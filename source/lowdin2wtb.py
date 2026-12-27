@@ -384,6 +384,35 @@ def geig(h, s):
     return np.linalg.eigvalsh(Li @ h @ Li.conj().T)
 
 
+# --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
+_FF_ONLY = []
+
+
+def ff_only_dir(dest):
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    the rest, so the other files already in dest are not touched"""
+    import os
+    import tempfile
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
+    _FF_ONLY.append((tmp, dest, os.getcwd()))
+    print("--ff-only: the other files are written to a temporary folder and discarded")
+    return tmp.name
+
+
+def ff_only_finish():
+    import os
+    for tmp, dest, cwd in _FF_ONLY:
+        os.chdir(cwd)
+        for f in os.listdir(tmp.name):
+            if f.endswith("_ff.bin"):
+                os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
+                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+        tmp.cleanup()
+    del _FF_ONLY[:]
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Non-orthogonal tight-binding model (DFT= \"S\", from any of the interfaces) -> orthogonal "
@@ -412,7 +441,14 @@ def main():
     ap.add_argument("--check-k", type=int, default=20,
                     help="random k points off the mesh where the bands of the Loewdin model are compared with "
                          "H c = E S c (0: no check)")
+    ap.add_argument("--ff-only", action="store_true",
+        help="write only the form factor file (needs --formfactor FF_BIN): the other "
+             "files in the output folder are not touched")
     args = ap.parse_args()
+    if args.ff_only:
+        if not args.formfactor:
+            ap.error("--ff-only needs --formfactor FF_BIN")
+        args.rmatrix, args.check_k = None, 0
 
     tb = read_tb(args.tb)
     kind = tb["systype"].upper()
@@ -456,6 +492,8 @@ def main():
     if os.path.abspath(os.path.dirname(bpath)) == outdir:
         raise SystemExit("--outdir is the folder of the input basis_set: choose another one")
     os.makedirs(outdir, exist_ok=True)
+    if args.ff_only:
+        outdir = ff_only_dir(outdir)
     stem = "{}-{}".format(args.prefix, kind)
     src = os.path.basename(args.tb)
 
@@ -595,3 +633,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    ff_only_finish()

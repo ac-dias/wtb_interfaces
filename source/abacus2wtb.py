@@ -750,6 +750,35 @@ def write_rmatrix(path, X, nspin, source):
 
 
 # ------------------------------------------------------------------ main
+# --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
+_FF_ONLY = []
+
+
+def ff_only_dir(dest):
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    the rest, so the other files already in dest are not touched"""
+    import os
+    import tempfile
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
+    _FF_ONLY.append((tmp, dest, os.getcwd()))
+    print("--ff-only: the other files are written to a temporary folder and discarded")
+    return tmp.name
+
+
+def ff_only_finish():
+    import os
+    for tmp, dest, cwd in _FF_ONLY:
+        os.chdir(cwd)
+        for f in os.listdir(tmp.name):
+            if f.endswith("_ff.bin"):
+                os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
+                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+        tmp.cleanup()
+    del _FF_ONLY[:]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("rundir", help="the folder of the ABACUS run (INPUT, STRU, OUT.<suffix>)")
@@ -770,7 +799,13 @@ def main():
     ap.add_argument("--yes", action="store_true",
                     help="--formfactor: write the file even when it exceeds 1 GB")
     ap.add_argument("--format", choices=("text", "binary"), default="text", help=FORMAT_HELP)
+    ap.add_argument("--ff-only", action="store_true",
+        help="write only the form factor file (implies --formfactor, needs --mesh): the other "
+             "files in the output folder are not touched")
     a = ap.parse_args()
+    if a.ff_only:
+        a.formfactor, a.rmatrix, a.format = True, False, "binary"
+        a.outdir = ff_only_dir(a.outdir)
     if a.formfactor and a.mesh is None:
         ap.error("--formfactor needs --mesh NGX NGY NGZ, the k-point mesh of the BSE")
 
@@ -825,3 +860,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    ff_only_finish()

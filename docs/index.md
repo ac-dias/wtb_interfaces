@@ -103,6 +103,17 @@ This site (also available as a [PDF manual](manual/wtb_interfaces_manual.pdf)) d
 <td style="text-align: center;">real space</td>
 </tr>
 <tr>
+<td style="text-align: left;"><code>honpas2wtb-hsx.py</code></td>
+<td style="text-align: left;">HONPAS (HSX, fitted Gaussians)</td>
+<td style="text-align: center;">S</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">real space</td>
+</tr>
+<tr>
 <td style="text-align: left;"><code>openmx2wtb.py</code></td>
 <td style="text-align: left;">OpenMX</td>
 <td style="text-align: center;">S</td>

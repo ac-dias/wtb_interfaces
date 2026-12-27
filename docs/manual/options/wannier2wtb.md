@@ -11,3 +11,4 @@
 | `--ff-ecut` | `FF_ECUT` | `--formfactor`: exchange term up to hbar^2 G^2/2m &lt;= this, eV [100] |
 | `--ff-radius` | `FF_RADIUS` | `--formfactor`: each Wannier function is cut at this many sqrt(spread) from its centre [5.0] |
 | `--yes` | — | `--formfactor`: write the file even when it exceeds 1 GB |
+| `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |

@@ -15,3 +15,4 @@
 | `--ff-spacing` | `FF_SPACING` | `--formfactor`: real-space grid spacing, Angstrom [0.15] |
 | `--yes` | — | `--formfactor`: do not ask before writing a form factor file larger than 1 GB |
 | `--ion-dir` | `ION_DIR` | `--rmatrix`/`--formfactor`: folder of the &lt;label&gt;.ion.xml files [the folder of the HSX file] |
+| `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |

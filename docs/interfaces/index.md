@@ -8,6 +8,7 @@ Each page says what the code must write, what the interface reads and does, the 
 | CRYSTAL | `crystal2wtb.py`, `crystal2wtb-soc.py` | [CRYSTAL](crystal.md) |
 | DFTB+ | `dftb2wtb.py` | [DFTB+](dftb.md) |
 | SIESTA | `siesta2wtb.py`, `siesta2wtb-hsx.py` | [SIESTA](siesta.md) |
+| HONPAS | `honpas2wtb-hsx.py` | [SIESTA](siesta.md#sec-honpas) |
 | OpenMX | `openmx2wtb.py` | [OpenMX](openmx.md) |
 | ABACUS (LCAO) | `abacus2wtb.py` | [ABACUS](abacus.md) |
 | CP2K | `cp2k2wtb.py` | [CP2K](cp2k.md) |

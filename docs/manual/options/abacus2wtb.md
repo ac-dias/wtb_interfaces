@@ -13,3 +13,4 @@
 | `--ff-spacing` | `FF_SPACING` | `--formfactor`: real-space grid spacing, A [0.15] |
 | `--yes` | — | `--formfactor`: write the file even when it exceeds 1 GB |
 | `--format` | `text|binary` | layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
+| `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |

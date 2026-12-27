@@ -881,6 +881,35 @@ def write_extras(args, geo, S0, norb_at, lattice, nspin):
         print("[INFO] Created dftb_ff.bin (BSE_FF_FILE; bipolar quadrature); max |F(R;0) - S(DFTB+)| = {:.1e}".format(dS))
 
 
+# --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
+_FF_ONLY = []
+
+
+def ff_only_dir(dest):
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    the rest, so the other files already in dest are not touched"""
+    import os
+    import tempfile
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
+    _FF_ONLY.append((tmp, dest, os.getcwd()))
+    print("--ff-only: the other files are written to a temporary folder and discarded")
+    return tmp.name
+
+
+def ff_only_finish():
+    import os
+    for tmp, dest, cwd in _FF_ONLY:
+        os.chdir(cwd)
+        for f in os.listdir(tmp.name):
+            if f.endswith("_ff.bin"):
+                os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
+                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+        tmp.cleanup()
+    del _FF_ONLY[:]
+
+
 def main():
     # Set up the command-line argument parser
     parser = argparse.ArgumentParser(
@@ -945,7 +974,16 @@ def main():
     parser.add_argument("--yes", action="store_true",
                         help="--formfactor: write the file even when it exceeds 1 GB")
     parser.add_argument("--format", choices=("text", "binary"), default="text", help=FORMAT_HELP)
+    parser.add_argument("--ff-only", action="store_true",
+        help="write only the form factor file (implies --formfactor, needs --mesh): the other "
+             "files in the output folder are not touched")
     args = parser.parse_args()
+    if args.ff_only:
+        args.formfactor, args.rmatrix, args.format = True, None, "binary"
+        for key in ("ham_s1", "ham_s2", "overlap", "lat", "geo", "wfc", "soc"):
+            if getattr(args, key):
+                setattr(args, key, os.path.abspath(getattr(args, key)))
+        os.chdir(ff_only_dir("."))
     if (args.rmatrix == "wfc" or args.formfactor) and args.wfc is None:
         parser.error("{} needs the basis functions of the Slater-Koster set, which the .skf files do not contain: "
                      "--wfc with either the folder of radial functions that sktwocnt used to make the .skf files "
@@ -1045,3 +1083,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    ff_only_finish()

@@ -15,3 +15,4 @@
 | `--ff-method` | `analytic|grid` | `--formfactor`: analytic Fourier transform of Gaussian pairs (exact, fast) or the real-space grid of the other interfaces [analytic] |
 | `--yes` | — | `--formfactor`: write the file even when it exceeds 1 GB |
 | `--format` | `text|binary` | layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
+| `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |

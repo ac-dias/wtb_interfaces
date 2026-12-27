@@ -9,3 +9,4 @@
 | `--ff-ecut` | `FF_ECUT` | `--formfactor`: exchange-term G vectors up to this energy, eV [100] |
 | `--ff-spacing` | `FF_SPACING` | `--formfactor`: real-space grid spacing, Angstrom [0.15] |
 | `--yes` | — | `--formfactor`: do not ask before writing a form factor file larger than 1 GB |
+| `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |
