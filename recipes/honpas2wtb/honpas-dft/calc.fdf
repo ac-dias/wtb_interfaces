@@ -1,4 +1,4 @@
-# MoS2 HSE06 without spin-orbit (HONPAS), the H(R), S(R) of the run saved for honpas2wtb-hsx.py
+# MoS2 HSE06 + spin-orbit (HONPAS), the H(R), S(R) of the run saved for honpas2wtb-hsx.py
 SystemLabel          calc
 %include struct.fdf
 
@@ -7,6 +7,7 @@ PAO.EnergyShift      0.035 Ry
 
 XC.functional        GGA
 XC.authors           HSE06               # screened hybrid (HONPAS)
+Spin                 spin-orbit          # fully relativistic pseudopotentials (Mo.psf, S.psf: 'rel')
 HFX.UseFittedNAOs    .true.              # the exchange uses Gaussian fits of the numerical orbitals
 HFX.DumpFitData      .true.              # nao2gto_fit.yml: the fits, needed by --rmatrix / --formfactor
 HFX.Dynamic_parallel .false.

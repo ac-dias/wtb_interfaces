@@ -18,7 +18,7 @@ README with the steps. Each recipe carries a copy of its converter (`<interface>
 | [`paoflow2wtb`](paoflow2wtb/) | Quantum ESPRESSO + PAOFLOW | PBE + SOC | fully relativistic pw.x, `j_to_lm_hamiltonian` |
 | [`wannier2wtb`](wannier2wtb/) | Quantum ESPRESSO + Wannier90 | PBE + SOC | spinor Wannier functions |
 | [`siesta2wtb`](siesta2wtb/) | SIESTA (sisl) | PBE + SOC | `SaveHS`: H(R), S(R) of the `.HSX` read with sisl |
-| [`honpas2wtb`](honpas2wtb/) | HONPAS | HSE06 (NP) | H(R), S(R) of the `.HSX` (`SaveHS`), Gaussian-fitted basis; inputs only, not run yet |
+| [`honpas2wtb`](honpas2wtb/) | HONPAS | HSE06 + SOC | H(R), S(R) of the `.HSX` (`SaveHS`), Gaussian-fitted basis; inputs only, not run yet |
 | [`yaehmop2wtb`](yaehmop2wtb/) | YAeHMOP | extended Hückel + SOC | H(k), S(k) on a full mesh (`Dump Hamil/Overlap`), Fourier transform; validated |
 | [`cp2k2wtb`](cp2k2wtb/) | CP2K | PBE (NP) | CP2K does not export the Hamiltonian with SOC |
 | [`gaussian2wtb`](gaussian2wtb/) | Gaussian 16 (PBC) | PBE (NP) | no SOC in periodic DFT |

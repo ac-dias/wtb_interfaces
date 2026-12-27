@@ -1,6 +1,8 @@
-# Recipe: HONPAS → WanTiBEXOS (MoS₂ monolayer, HSE06, no spin-orbit)
+# Recipe: HONPAS → WanTiBEXOS (MoS₂ monolayer, HSE06 + spin-orbit coupling)
 
 > **Status:** inputs only. This recipe has not been run yet: there are no expected outputs or band comparison.
+> The converter itself was checked on another HONPAS 1.2 HSE06 + SOC run (MoS₂, SZP): the eigenvalues of the
+> converted model at the 399 k points of the run differ from HONPAS's by at most 3.4 meV (within 3 eV of E_F).
 
 HONPAS is built on SIESTA 4.1 and adds screened hybrid functionals (HSE06). `honpas2wtb-hsx.py` reads the `.HSX`
 file of the run (H(R), S(R)) and writes the WanTiBEXOS model; no Fourier transform is needed, and no sisl. Without
@@ -16,13 +18,13 @@ MoS₂ monolayer: a = 3.16 Å, S at ±1.586 Å from the Mo plane, 20 Å of vacuu
 
 | file | what it is |
 |------|------------|
-| `honpas-dft/calc.fdf` | HONPAS input: HSE06, DZP, k 12×12×1, `SaveHS`, bands Γ–M–K–Γ |
+| `honpas-dft/calc.fdf` | HONPAS input: HSE06, `Spin spin-orbit`, DZP, k 12×12×1, `SaveHS`, bands Γ–M–K–Γ |
 | `honpas-dft/struct.fdf` | the structure (included by `calc.fdf`) |
-| `honpas-dft/Mo.psf`, `S.psf` | the pseudopotentials of the SIESTA recipe (PBE Troullier-Martins) |
+| `honpas-dft/Mo.psf`, `S.psf` | the pseudopotentials of the SIESTA recipe (PBE Troullier-Martins, **relativistic**: needed for SOC) |
 | `honpas-dft/run_honpas.pbs` | example PBS job script |
 | `honpas2wtb-hsx.py` | the converter |
 | `out-interface/` | where the converter writes its outputs |
-| `wtb/input.dat`, `wtb/kpoints.dat` | WanTiBEXOS input (`honpas-NP.dat`, `DFT= S`) and k path |
+| `wtb/input.dat`, `wtb/kpoints.dat` | WanTiBEXOS input (`honpas-SOC.dat`, `DFT= S`) and k path |
 
 ## Requirements
 
@@ -52,11 +54,10 @@ python3 ../honpas2wtb-hsx.py calc.HSX -o ../out-interface --name honpas --rmatri
 
 | file | what it is |
 |------|------------|
-| `honpas-NP.dat` | the model: H(R) and S(R), eV and Å |
-| `basis_set-NP` | the basis: index, species, position, l, m, spin, orbital name |
-| `system-info-NP.txt` | what was read from the run |
-| `honpas-NP_r.dat` | the position matrix (`BSE_CENTER_FILE`) |
-| `honpas-NP_ff.bin` | the form factors (`BSE_FF_FILE`) for the `--mesh` BSE mesh |
+| `honpas-SOC.dat` | the model: H(R) and S(R), eV and Å, spin up block then down |
+| `basis_set-SOC` | the basis: index, species, position, l, m, spin, orbital name |
+| `honpas-SOC_r.dat` | the position matrix (`BSE_CENTER_FILE`) |
+| `honpas-SOC_ff.bin` | the form factors (`BSE_FF_FILE`) for the `--mesh` BSE mesh |
 
 Check the printed `max |S(quadrature) - S(SIESTA)|`: about 1e-4 when the fits are those of the run. For another BSE
 mesh repeat the command with the new `--mesh` and `--ff-only`.
@@ -64,7 +65,7 @@ mesh repeat the command with the new `--mesh` and `--ff-only`.
 ### Step 3: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/honpas-NP.dat wtb/
+cp out-interface/honpas-SOC.dat wtb/
 cd wtb
 wtb.x < input.dat
 ```
