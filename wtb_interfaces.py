@@ -95,6 +95,9 @@ def formfactor_options(extra):
         val = get_input(prompt, default)
         if val:
             opts += f" {flag} {val}"
+    tol = get_input("Tolerance for equivalent q images, blank = 1e-3 (--ff-img-tol)", "")
+    if tol:
+        opts += f" --ff-img-tol {tol}"
     if yes_no("Write it even if larger than 1 GB, without asking (--yes)?"):
         opts += " --yes"
     if yes_no("Only the form factors, without rewriting the other files (--ff-only)?"):

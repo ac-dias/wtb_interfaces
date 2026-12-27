@@ -1415,6 +1415,14 @@ files of the output folder are not touched. The model is still read and converte
 deleted at the end; \code{-{}-rmatrix} is skipped. \file{lowdin2wtb.py} needs \code{-{}-formfactor FF\_BIN} (the form
 factors it transforms).
 
+\subsection{Periodic images of $\mathbf q$: \code{-{}-ff-img-tol}}\label{sec:ff-img-tol}
+
+On the border of the Brillouin zone a $\mathbf q$ of the mesh has several images of the same length, and all of them are
+written. \code{-{}-ff-img-tol} (default $10^{-3}$, relative difference in $|\mathbf q|^2$) sets when two lengths count
+as equal. A cell that is only approximately symmetric (after a relaxation) can need it: raise it if \code{wtb.x} reports
+that a $\mathbf q$ of the BSE mesh is missing from the file. A larger value only adds vectors to the file.
+\file{lowdin2wtb} keeps the vectors of its input file.
+
 \subsection{How they are obtained}
 
 \begin{description}

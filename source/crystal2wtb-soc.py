@@ -440,7 +440,13 @@ def main():
     ap.add_argument("--ff-only", action="store_true",
         help="write only the form factor file (implies --formfactor, needs --ff-mesh): the other "
              "files in the output folder are not touched")
+    ap.add_argument("--ff-img-tol", type=float, default=1.0e-3,
+        help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
+             "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
     a = ap.parse_args()
+    if not a.ff_img_tol >= 0.0:
+        ap.error("--ff-img-tol must be >= 0")
+    c2w.TOL_IMG = a.ff_img_tol
     if a.ff_only:
         a.formfactor, a.rmatrix, a.format = True, False, "binary"
         a.outdir = ff_only_dir(a.outdir)

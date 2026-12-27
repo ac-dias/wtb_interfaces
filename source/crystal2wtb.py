@@ -763,7 +763,7 @@ def write_rmatrix(path, X, nspin, source):
 FF_MAGIC = b"WTBFF001"
 FF_LIMIT = 1.0e9                  # bytes: above it ask before writing
 HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
-TOL_IMG = 1.0e-4                  # bse_q_images
+TOL_IMG = 1.0e-3                  # bse_q_images; --ff-img-tol
 
 
 def recip(lat):
@@ -1072,7 +1072,13 @@ if __name__ == "__main__":
     parser.add_argument("--ff-only", action="store_true",
         help="write only the form factor file (implies --formfactor, needs --mesh): the other "
              "files in the output folder are not touched")
+    parser.add_argument("--ff-img-tol", type=float, default=1.0e-3,
+        help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
+             "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
     args = parser.parse_args()
+    if not args.ff_img_tol >= 0.0:
+        parser.error("--ff-img-tol must be >= 0")
+    globals()["TOL_IMG"] = args.ff_img_tol
     if args.ff_only:
         args.formfactor, args.rmatrix, args.format = True, False, "binary"
     if (args.rmatrix or args.formfactor) and not args.d12:

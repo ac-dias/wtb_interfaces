@@ -358,6 +358,13 @@ replaces the old one of the same name); H(R), S(R), `basis_set-*` and the positi
 is still read and converted, into a temporary folder that is deleted at the end. `lowdin2wtb.py` needs
 `--formfactor FF_BIN` with it.
 
+### Periodic images of q: `--ff-img-tol`
+
+On the border of the Brillouin zone a q of the mesh has several images of the same length, and all of them are
+written. `--ff-img-tol` (default `1e-3`, relative difference in |q|^2) sets when two lengths count as equal. A lattice
+that is only approximately symmetric (a relaxed cell) can need it: raise it if `wtb.x` reports that a q of the BSE mesh
+is missing from the file. A larger value only adds vectors to the file. `lowdin2wtb` keeps the vectors of its input.
+
 ## Usage
 
 Every converter is a standalone script; `--help` explains every option:

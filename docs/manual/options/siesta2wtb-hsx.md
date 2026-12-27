@@ -16,3 +16,4 @@
 | `--yes` | — | `--formfactor`: do not ask before writing a form factor file larger than 1 GB |
 | `--ion-dir` | `ION_DIR` | `--rmatrix`/`--formfactor`: folder of the &lt;label&gt;.ion.xml files [the folder of the HSX file] |
 | `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |
+| `--ff-img-tol` | `FF_IMG_TOL` | `--formfactor`: relative tolerance on \|q\|^2 to treat periodic images of q as equivalent (they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file |

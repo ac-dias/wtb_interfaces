@@ -54,7 +54,7 @@ import numpy as np
 MAGIC = b"WTBFF001"
 LIMIT = 1.0e9                     # bytes: above it the scripts ask before writing
 HB2M2 = 3.80998212                # hbar^2/2m_e, eV A^2
-TOL_IMG = 1.0e-4                  # bse_q_images
+TOL_IMG = 1.0e-3                  # bse_q_images; --ff-img-tol
 
 
 def recip(lat):

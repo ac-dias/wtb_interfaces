@@ -32,6 +32,10 @@ The form factors are the only output that depends on the BSE k mesh: $H(\mathbf 
 python3 siesta2wtb-hsx.py RUN.HSX --formfactor --mesh 24 24 1 --ff-only
 ```
 
+## Periodic images of q: `--ff-img-tol` { #sec-ff-img-tol }
+
+On the border of the Brillouin zone a $\mathbf q$ of the mesh has several images of the same length, and all of them are written. `--ff-img-tol` (default $10^{-3}$, relative difference in $|\mathbf q|^2$) sets when two lengths count as equal. A cell that is only approximately symmetric (after a relaxation) can need it: raise it if `wtb.x` reports that a $\mathbf q$ of the BSE mesh is missing from the file. A larger value only adds vectors to the file. `lowdin2wtb` keeps the vectors of its input file.
+
 ## How they are obtained
 
 Real-space grid
