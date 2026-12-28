@@ -153,7 +153,8 @@ $^b$ post-SCF \soc{} of the effective core potentials, \file{crystal2wtb-soc.py}
 $^c$ on-site \soc{} of DFTB+, rebuilt from the \code{SpinOrbit} block.
 $^d$ needs the basis functions of the Slater--Koster set (\code{-{}-wfc}); approximate position matrix without them.
 $^e$ \soc{} of the PAW spheres on the LCAO basis (\code{-{}-soc}).
-Model S: non-orthogonal basis ($H$ and $S$, WanTiBEXOS \code{DFT= S}); W: orthogonal basis (\code{DFT= W}).}
+Model S: non-orthogonal basis ($H$ and $S$, WanTiBEXOS \code{DFT= S}); W: orthogonal basis (\code{DFT= W}).
+\file{lowdin2wtb.py} (Sec.~\ref{sec:lowdin}) turns any model S into a model W.}
 
 % ==================================================================
 \section{Installation and usage}
@@ -1154,6 +1155,51 @@ with a basis of $3N_\mathrm{atoms}$ elements (atom $\times$ Cartesian direction)
 ($1.6\times10^{-3}$ THz in $\omega$).
 
 \options{phonopy2wtb}
+
+\subsection{L\"owdin orthogonalization --- \file{lowdin2wtb.py}}\label{sec:lowdin}
+
+This script is not tied to an electronic-structure code. It reads the non-orthogonal model (\code{DFT= S}) written by
+any of the interfaces (text or binary; NP, SP or \soc) and its \file{basis\_set-<TYPE>}, and writes the equivalent
+model in the symmetrically orthogonalized basis (\code{DFT= W}), so that WanTiBEXOS has no $S(\bk)$ in the
+eigenproblem. It needs only numpy. In the menu it is entry 17.
+\begin{shell}
+python3 lowdin2wtb.py tb-NP.dat --rmatrix tb-NP_r.dat --formfactor tb-NP_ff.bin   # mesh: that of the _ff.bin
+python3 lowdin2wtb.py tb-NP.dat --mesh 12 12 1                                     # Hamiltonian only
+\end{shell}
+The output goes to \code{-{}-outdir} (default \file{lowdin/}): \file{lowdin-<TYPE>.dat} ($H^\perp(\bR)$),
+\file{basis\_set-<TYPE>} (same orbitals and labels; in \soc{} the spin alternates, SP is the two channels one after
+the other), \file{lowdin-<TYPE>\_r.dat} (position matrix; without \code{-{}-rmatrix} only the orbital centres, an
+approximation) and, with \code{-{}-formfactor}, \file{lowdin-<TYPE>\_ff.bin} (same $\bQ$ vectors).
+
+\paragraph{What it computes.} With $X_{ij}(\bR)=\bra{i,\mathbf 0}\br\ket{j,\bR}$ and
+$F_{ij}(\bR;\bQ)=\bra{i,\mathbf 0}e^{i\bQ\cdot\br}\ket{j,\bR}$,
+\begin{align*}
+T(\bk) &= S(\bk)^{-1/2}, & H^\perp(\bk) &= T(\bk)\,H(\bk)\,T(\bk),\\
+X^\perp(\bk) &= TXT - Y^\dagger S\,T, & Y(\bk) &= \textstyle\sum_{\bR}\bR\,T(\bR)\,e^{i\bk\cdot\bR},\\
+F^\perp(\bk;\bQ) &= T(\bk+\bQ)^\dagger F(\bk;\bQ)\,T(\bk). &&
+\end{align*}
+Each L\"owdin orbital is the orthonormal function closest to the original one and transforms like it, so the basis
+keeps its size, order and labels. Each element goes to the minimal images in the supercell of the mesh, split
+equally among images of equal length.
+
+\paragraph{The $k$ mesh.} The results are exact at the points of \code{-{}-mesh}, and the mesh has to cover the reach
+of the L\"owdin orbitals, which decay more slowly the closer $S(\bk)$ is to singular. The script prints the smallest
+eigenvalue of $S(\bk)$, the size of $T(\bR)$ and $H^\perp(\bR)$ at the edge of the supercell, and compares the bands
+off the mesh with $Hc=ESc$: raise the mesh when these are not small. With form factors, the mesh must be a multiple
+of the mesh of the \file{*\_ff.bin}.
+
+\paragraph{Validation.} A 1D model with the L\"owdin orbitals built explicitly on a real-space grid (mesh 32) agrees
+within $10^{-9}$\,\AA{} in the position matrix and $8\times10^{-8}$ in the form factors. For the MoS$_2$ monolayer
+(SIESTA DZP, mesh $12\times12$, NP and \soc) the WanTiBEXOS bands of the \code{DFT= W} and \code{DFT= S} models agree
+within $1.7\times10^{-4}$\,eV within $\pm5$\,eV of the valence band maximum ($3.8\times10^{-3}$\,eV over all bands).
+In the BSE of the same system with \soc{} ($44\times44$, 2 valence and 2 conduction bands, without form factors or
+position matrix) the BSE part ran 4.5 times faster, the exciton energies agree within 0.5\,meV and the absorption
+amplitude differs by up to 9\% (the dipole from $\nabla_{\bk}H$ alone depends on the basis).
+
+\paragraph{Fortran version.} WanTiBEXOS distributes a Fortran version with the same options and files,
+\file{utils/lowdin2wtb.F90} (branch \code{dev}); the build commands are in its header.
+
+\options{lowdin2wtb}
 
 % ==================================================================
 \section{Spin--orbit coupling computed by the tools}\label{sec:soc}

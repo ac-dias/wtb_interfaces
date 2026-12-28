@@ -94,6 +94,7 @@ nav:
       - QE + PAOFLOW: interfaces/paoflow.md
       - Wannier90: interfaces/wannier.md
       - phonopy: interfaces/phonopy.md
+      - Löwdin (S → W): interfaces/lowdin.md
   - Spin–orbit coupling: soc.md
   - Position matrix: rmatrix.md
   - Form factors: formfactors.md

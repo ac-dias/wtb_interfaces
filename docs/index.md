@@ -236,4 +236,6 @@ This site (also available as a [PDF manual](manual/wtb_interfaces_manual.pdf)) d
 </table>
 
 
-$^a$ with the FHI-aims patch of this repository (`patches/fhi-aims`), route `--realspace`. $^b$ post-SCF SOC of the effective core potentials, `crystal2wtb-soc.py`. $^c$ on-site SOC of DFTB+, rebuilt from the `SpinOrbit` block. $^d$ needs the basis functions of the Slater–Koster set (`--wfc`); approximate position matrix without them. $^e$ SOC of the PAW spheres on the LCAO basis (`--soc`). Model S: non-orthogonal basis ($H$ and $S$, WanTiBEXOS `DFT= S`); W: orthogonal basis (`DFT= W`).
+$^a$ with the FHI-aims patch of this repository (`patches/fhi-aims`), route `--realspace`. $^b$ post-SCF SOC of the effective core potentials, `crystal2wtb-soc.py`. $^c$ on-site SOC of DFTB+, rebuilt from the `SpinOrbit` block. $^d$ needs the basis functions of the Slater–Koster set (`--wfc`); approximate position matrix without them. $^e$ SOC of the PAW spheres on the LCAO basis (`--soc`). `lowdin2wtb.py` ([Löwdin orthogonalization](interfaces/lowdin.md)) turns any model S, with its position matrix and form factors, into a model W.
+
+Model S: non-orthogonal basis ($H$ and $S$, WanTiBEXOS `DFT= S`); W: orthogonal basis (`DFT= W`).

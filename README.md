@@ -46,7 +46,8 @@ the spin-orbit terms, the position matrix, the form factors, the recipes and the
 | form factors `*_ff.bin` | `BSE_FF_FILE` | ⟨i,0\|e^{iQ·r}\|j,R⟩ for the Q vectors of the BSE (direct term on the BSE k mesh, exchange term up to a cutoff) |
 
 `TYPE` is `NP` (spin unpolarized), `SP` (spin polarized: up and down blocks) or `SOC` (spinors: 2n × 2n, spin
-up block then spin down, except Wannier90 models, which keep Wannier90's order). All energies are in eV and all
+up block then spin down, except the `DFT= W` models: Wannier90 ones keep Wannier90's order and those of
+`lowdin2wtb.py` alternate up and down). All energies are in eV and all
 lengths in Å; the energy zero written in the files is the Fermi level (midgap for insulators) unless stated.
 
 **Text or binary.** Every `DFT= S` converter writes the model as text by default and, with `--format binary`, in the
@@ -77,8 +78,8 @@ models (Wannier90, PAOFLOW-W) are text only: WanTiBEXOS has no binary layout for
 | [`wannier2wtb.py`](source/wannier2wtb.py) | Wannier90 | W | ✓ | ✓ | ✓ | Wannier90's own | ✓ ⁵ |
 | [`phonopy2wtb.py`](source/phonopy2wtb.py) | phonopy | W (ω²) | phonons | — | — | — | — |
 
-[`lowdin2wtb.py`](source/lowdin2wtb.py) (menu entry 17) is not tied to a code: it turns a `DFT= S` model of any of these
-interfaces, with its position matrix and form factors, into the Loewdin-orthogonalized `DFT= W` model.
+[`lowdin2wtb.py`](source/lowdin2wtb.py) is not tied to a code: it turns a `DFT= S` model of any of these interfaces into
+an orthogonal `DFT= W` model ([below](#löwdin-orthogonalization--lowdin2wtbpy)).
 
 ¹ with the FHI-aims patch of this repository (`patches/fhi-aims`), `--realspace` route. ² post-SCF, spin-orbit part of the effective
 core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB+ from the `SpinOrbit` block.
@@ -291,6 +292,22 @@ orbitals, so the position matrix and the form factors use the fits of the run's 
 - **Limitations:** the non-analytical (LO-TO) correction is not included; WanTiBEXOS needs `NOCPF` to be set,
   and its band output is shifted by the maximum of that branch.
 - **Validated:** MoS₂ phonons, WanTiBEXOS reproduces phonopy within 1e-4 THz².
+
+### Löwdin orthogonalization — `lowdin2wtb.py`
+
+Reads a `DFT= S` model of any interface (text or binary; NP, SP or SOC) with its `basis_set`, and writes the same model
+in the symmetrically orthogonalized basis, H⊥(k) = S(k)^(-1/2) H(k) S(k)^(-1/2), as `DFT= W`: no S(k) in the
+WanTiBEXOS eigenproblem. The position matrix (`--rmatrix`) and the form factors (`--formfactor`) of the original basis
+are transformed exactly; without `--rmatrix` only the orbital centres are written. It needs only numpy.
+
+```bash
+python3 source/lowdin2wtb.py tb-NP.dat --rmatrix tb-NP_r.dat --formfactor tb-NP_ff.bin   # mesh: that of the _ff.bin
+python3 source/lowdin2wtb.py tb-NP.dat --mesh 12 12 1                                     # without form factors
+```
+
+The transformation is done on a k mesh, which has to cover the reach of the Löwdin orbitals: check the edge values the
+script prints. A Fortran version with the same options is distributed with WanTiBEXOS (`utils/lowdin2wtb.F90`, branch
+`dev`).
 
 ## Installation
 

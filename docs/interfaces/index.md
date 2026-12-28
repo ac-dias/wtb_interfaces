@@ -20,3 +20,5 @@ Each page says what the code must write, what the interface reads and does, the 
 | Quantum ESPRESSO + PAOFLOW | `paoflow2wtb.py` | [QE + PAOFLOW](paoflow.md) |
 | Wannier90 | `wannier2wtb.py` | [Wannier90](wannier.md) |
 | phonopy | `phonopy2wtb.py` | [phonopy](phonopy.md) |
+
+One more script is not tied to a code: [`lowdin2wtb.py`](lowdin.md) turns a `DFT= S` model written by any of these interfaces into an orthogonal `DFT= W` model.
