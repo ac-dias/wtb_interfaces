@@ -77,6 +77,9 @@ models (Wannier90, PAOFLOW-W) are text only: WanTiBEXOS has no binary layout for
 | [`wannier2wtb.py`](source/wannier2wtb.py) | Wannier90 | W | ✓ | ✓ | ✓ | Wannier90's own | ✓ ⁵ |
 | [`phonopy2wtb.py`](source/phonopy2wtb.py) | phonopy | W (ω²) | phonons | — | — | — | — |
 
+[`lowdin2wtb.py`](source/lowdin2wtb.py) (menu entry 17) is not tied to a code: it turns a `DFT= S` model of any of these
+interfaces, with its position matrix and form factors, into the Loewdin-orthogonalized `DFT= W` model.
+
 ¹ with the FHI-aims patch of this repository (`patches/fhi-aims`), `--realspace` route. ² post-SCF, spin-orbit part of the effective
 core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB+ from the `SpinOrbit` block.
 ⁴ exact with the basis functions of the Slater-Koster set; an approximate position matrix without them.

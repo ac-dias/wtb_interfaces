@@ -107,7 +107,7 @@ python3 source/wannier2wtb.py mos2 --efermi -1.2
 python3 wtb_interfaces.py
 ```
 
-It offers 16 entries: 1 FHI-aims, 2 CRYSTAL, 3 SIESTA, 4 DFTB+, 5 Quantum ESPRESSO (PAOFLOW), 6 Wannier90, 7 YAeHMOP, 8 phonopy, 9 OpenMX, 10 CP2K, 11 ABACUS, 12 PySCF, 13 GPAW, 14 Gaussian 16, 15 CRYSTAL with the SOC of the ECPs, 16 Turbomole (riper). The scripts run with the *same Python as the menu*, so start the menu with the Python that has the dependencies of the interface. PySCF and GPAW often live in their own Python; point the menu to them with
+It offers 17 entries: 1 FHI-aims, 2 CRYSTAL, 3 SIESTA, 4 DFTB+, 5 Quantum ESPRESSO (PAOFLOW), 6 Wannier90, 7 YAeHMOP, 8 phonopy, 9 OpenMX, 10 CP2K, 11 ABACUS, 12 PySCF, 13 GPAW, 14 Gaussian 16, 15 CRYSTAL with the SOC of the ECPs, 16 Turbomole (riper), 17 Löwdin orthogonalization of a `DFT= S` model into `DFT= W` (`lowdin2wtb.py`). The scripts run with the *same Python as the menu*, so start the menu with the Python that has the dependencies of the interface. PySCF and GPAW often live in their own Python; point the menu to them with
 
 ```bash
 export WTB_PYSCF_PYTHON=/path/to/pyscf-python   # entries 12, 15 and 16

@@ -588,6 +588,32 @@ def execute_cmd(cmd):
     os.system(cmd)
     input(f"\n{COLORS['bold']}Press ENTER to return to the main menu...{COLORS['reset']}")
 
+def run_lowdin():
+    """Interactive prompt to run lowdin2wtb.py"""
+    print(f"\n{COLORS['blue']}--- Loewdin orthogonalization (DFT= S model to DFT= W) ---{COLORS['reset']}")
+    script_path = os.path.join(SOURCE_DIR, "lowdin2wtb.py")
+
+    tb = get_input("DFT= S tight-binding file of an interface (.dat or .bin)", "tb-NP.dat")
+    cmd = f"{PYTHON} {script_path} {q(tb)}"
+    for prompt, flag in [("basis_set file (--basis) [blank: basis_set-<TYPE> next to the model]", "--basis"),
+                         ("Position matrix *_r.dat of the basis (--rmatrix) [blank: only the centres]", "--rmatrix"),
+                         ("Form factors *_ff.bin of the basis (--formfactor) [blank: none]", "--formfactor")]:
+        val = get_input(prompt, "")
+        if val:
+            cmd += f" {flag} {q(val)}"
+    ff = "--formfactor" in cmd
+    mesh = get_input("k mesh N1 N2 N3 (--mesh)" + (" [blank: that of the form factors]" if ff else ""),
+                     "" if ff else "12 12 1")
+    if mesh:
+        cmd += f" --mesh {mesh}"
+    outdir = get_input("Output folder (--outdir)", "lowdin")
+    prefix = get_input("Prefix of the output files (-o)", "lowdin")
+    cmd += f" --outdir {q(outdir)} -o {q(prefix)}"
+    if ff and yes_no("Only the form factors, without rewriting the other files (--ff-only)?"):
+        cmd += " --ff-only"
+
+    execute_cmd(cmd)
+
 def main():
     """Main loop for the interactive menu."""
     while True:
@@ -608,9 +634,10 @@ def main():
         print(" 14. Gaussian 16 (PBC)")
         print(" 15. CRYSTAL + SOC of the ECPs (crystal2wtb-soc.py)")
         print(" 16. Turbomole (riper, periodic)")
+        print(" 17. Loewdin orthogonalization of a DFT= S model (to DFT= W)")
         print("  0. Exit\n")
         
-        choice = input(f" Select an option [0-16]: ").strip()
+        choice = input(f" Select an option [0-17]: ").strip()
         
         if choice == '1':
             run_aims()
@@ -644,6 +671,8 @@ def main():
             run_crystal_soc()
         elif choice == '16':
             run_turbomole()
+        elif choice == '17':
+            run_lowdin()
         elif choice == '0':
             print(f"\n{COLORS['green']}Exiting... Have a great day!{COLORS['reset']}\n")
             sys.exit(0)
