@@ -412,7 +412,8 @@ def read_xsf(path):
 # fz(x2-y2), fxyz, fx(x2-3y2), fy(3x2-y2)); its hybrids (l < 0: sp, sp2, sp3,
 # sp3d, sp3d2) have no (l, m) and keep Wannier90's l and mr and its name. The
 # names refer to the z-axis/x-axis of each projection (the default axes unless
-# the .win rotates them).
+# the .win rotates them) and hold for num_iter = 0: the localization (num_iter > 0)
+# may mix the orbitals of a shell, and the names are then only those of the projections.
 
 W90_TO_LM = {(0, 1): (0, 0),
              (1, 1): (1, 0), (1, 2): (1, 1), (1, 3): (1, -1),
@@ -458,7 +459,7 @@ def write_basis_set(path, lat, projections, atoms, tol=1e-2):
     number of projections on no atom (species X)"""
     nx = 0
     with open(path, "w") as f:
-        f.write("bindex aspecie ax ay az l m spin orbital\n")
+        f.write("#bindex aspecie ax ay az l m spin orbital\n")
         for b, (fc, l, mr, spin) in enumerate(projections):
             sp = "X"
             for name, fa in atoms:              # minimum image, Cartesian distance (A)
@@ -546,7 +547,7 @@ def write_basis_set_sp(path, lat, chans):
         os.remove(t)
     b = 0
     with open(path, "w") as f:
-        f.write("bindex aspecie ax ay az l m spin orbital\n")
+        f.write("#bindex aspecie ax ay az l m spin orbital\n")
         for lines, _ in tmp:
             for l in lines:
                 if l.strip():

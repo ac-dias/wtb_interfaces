@@ -260,7 +260,7 @@ orbitals, so the position matrix and the form factors use the fits of the run's 
   the position matrix and the form factors of the Löwdin orbitals.
 - **SOC:** from a fully relativistic pw.x run (`noncolin`, `lspinorb`, FR pseudopotentials) the interface rotates
   PAOFLOW's |j, m_j⟩ spinors to real harmonics × spin (s, p, d, f) with the matrix of the spinors PAOFLOW builds,
-  and writes `<seed>-SOC.dat`, `tb-SOC.dat` and `basis_set-SOC`. PAOFLOW's own `j_to_lm_hamiltonian` (3.0.0) is not
+  and writes `<seed>-SOC.dat` (with `basis_set-SOC-W`) and `tb-SOC.dat` (with `basis_set-SOC`). PAOFLOW's own `j_to_lm_hamiltonian` (3.0.0) is not
   used: its Clebsch–Gordan signs do not match those spinors, so its orbitals mix the spin between shells. Time
   reversal is imposed for non-magnetic runs (`--no-tr-sym` keeps PAOFLOW's model, which splits Kramers pairs by
   a few meV).
@@ -416,8 +416,9 @@ Python as the menu. If PySCF or GPAW live in another Python, point the menu to i
 
 ## Conventions
 
-- **Real spherical harmonics:** every basis file uses the (l, m) convention of sisl/SIESTA, m = −l…l
-  (p: y, z, x; d: xy, yz, z², xz, x²−y²; f: …), with the orbital name in the last column. Codes with other
-  orders or signs (ABACUS, FHI-aims, OpenMX, CRYSTAL, Turbomole, Quantum ESPRESSO) are converted or named accordingly.
+- **Real spherical harmonics:** every basis file uses the (l, m) order of sisl/SIESTA, m = −l…l
+  (p: y, z, x; d: xy, yz, z², xz, x²−y²; f: …), with the orbital name in the last column, and every orbital has the sign
+  of its name (px ∝ +x). Codes with other orders or signs (ABACUS, FHI-aims, OpenMX, CRYSTAL, Turbomole, Quantum
+  ESPRESSO, SIESTA, HONPAS) are converted or named accordingly.
 - **Phases:** H(k) = Σ_R e^{ik·R} H(R), with H_ij(R) = ⟨i,0|H|j,R⟩ (lattice vectors only).
 - **File order:** in the text `DFT= S` files the row index runs fastest, as WanTiBEXOS reads them.

@@ -38,6 +38,21 @@ def orbital_name(l, m):
     """s, px, ..., the last column of basis_set-*"""
     return ORBITAL_NAME.get((int(l), int(m)), "l%dm%d" % (int(l), int(m)))
 
+def psi(orbital, pts):
+    """the basis function with the sign of its name in basis_set-*: the real harmonics of SIESTA and sisl are
+    (-1)^m times those (-px, -py, -dxz, -dyz, ...)"""
+    return (-1)**orbital.m*orbital.psi(pts)
+
+
+def basis_signs(tshs):
+    """H and S of tshs in the same functions as psi()"""
+    sgn = np.array([(-1.0)**o.m for atom in tshs.geometry.atoms for o in atom.orbitals])
+    csr = tshs._csr
+    csr.finalize()
+    rows = np.repeat(np.arange(tshs.no), csr.ncol)
+    csr._D *= (sgn[rows]*sgn[csr.col % tshs.no])[:, None]
+
+
 def ncases(var):
     # 13 significant digits: S(k) of an LCAO basis is close to singular, and
     # rounding H and S to 6 decimals grows with energy in the eigenvalues
@@ -148,8 +163,8 @@ def position_matrix(geom, n=24):
                 if q is None:
                     continue
                 pts, w = q
-                fa = np.array([o.psi(pts - A) for o in atoma.orbitals])*w
-                fb = np.array([o.psi(pts - B) for o in atomb.orbitals])
+                fa = np.array([psi(o, pts - A) for o in atoma.orbitals])*w
+                fb = np.array([psi(o, pts - B) for o in atomb.orbitals])
                 ob = geom.a2o(b, all=True)
                 Sq[isc, oa[:, None], ob] = fa @ fb.T
                 for c in range(3):
@@ -618,6 +633,8 @@ tshs = sisl.get_sile(inputfdf).read_hamiltonian(geometry=geom) #pegar hamiltonia
 for _atom in geom.atoms.atom:
  tshs.geometry.atoms.replace_atom([a for a in tshs.geometry.atoms.atom if a.tag == _atom.tag][0], _atom)
 
+basis_signs(tshs)
+
 #fermi = sisl.get_sile(folder).read_fermi_level()
 
 scs = 0.0000 #scissors operator
@@ -690,7 +707,7 @@ if sptype2 == 'unpolarized' :
 
  f = open("basis_set-NP", "w")
 
- print('bindex aspecie ax ay az l m spin orbital',file=f)
+ print('#bindex aspecie ax ay az l m spin orbital',file=f)
 
  io = 0
  for ia, atom in enumerate(tshs.geometry.atoms):
@@ -715,7 +732,7 @@ if sptype2 == 'polarized' :
  sptype=str(tshs.spin)
 
 
- f = open("basis_set-sp", "w")
+ f = open("basis_set-SP", "w")
 
  print('#bindex aspecie ax ay az l m spin orbital',file=f)
 
@@ -837,7 +854,7 @@ if sptype2 == 'non-colinear' :
  sptype=str(tshs.spin)
 
 
- f = open("basis_set-nc", "w")
+ f = open("basis_set-SOC", "w")
 
  print('#bindex aspecie ax ay az l m spin orbital',file=f)
 
@@ -959,7 +976,7 @@ if sptype2 == 'spin-orbit' :
  ncell=  tshs.nsc[0]*tshs.nsc[1]*tshs.nsc[2]
  sptype=str(tshs.spin)
 
- f = open("basis_set-soc", "w")
+ f = open("basis_set-SOC", "w")
 
  print('#bindex aspecie ax ay az l m spin orbital',file=f)
 
@@ -1088,7 +1105,7 @@ if formfactor:
   rmax = max(orbital.R for orbital in atom.orbitals)
   lo, shape = ffgrid.box(A, rmax)
   pts = ffgrid.points(lo, shape).reshape(-1, 3) - A
-  values = np.array([orbital.psi(pts) for orbital in atom.orbitals], dtype=np.float32)
+  values = np.array([psi(orbital, pts) for orbital in atom.orbitals], dtype=np.float32)
   ffgroups.append(Group(tshs.geometry.a2o(ia, all=True), A, rmax, lo,
                             values.reshape((len(atom.orbitals),) + tuple(shape))))
  ffwriter = FFWriter(ffname, fflat, np.vstack([fftau]*ffnspin), ffR, np.vstack([ffQd, ffQe]),

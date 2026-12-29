@@ -170,7 +170,7 @@ def write_basis_set(geo_file, ham_file, pol):
     name = "basis_set-" + pol
     spins = (0,) if pol == "NP" else (1, -1)          # SP and SOC: all orbitals up, then down
     with open(name, "w") as f:
-        f.write("bindex aspecie ax ay az l m spin orbital\n")
+        f.write("#bindex aspecie ax ay az l m spin orbital\n")
         b = 0
         for spin in spins:
             for sp, pos, l, m in rows:

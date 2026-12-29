@@ -156,7 +156,7 @@ Model: `mos2-SOC.dat` (`DFT= W`); `mos2_r.dat` is the `BSE_CENTER_FILE`. Set `di
 ```bash
 cd siesta-dft && qsub run_siesta.pbs  # Spin spin-orbit, SaveHS true
 python3 ../siesta2wtb.py calc.fdf --rmatrix
-mv tb-soc* basis_set-soc system-info-soc.txt ../out-interface/
+mv tb-soc* basis_set-SOC system-info-soc.txt ../out-interface/
 ```
 
 Model: `tb-soc.bin` (binary, `PARAMS_FORMAT= "binary"`). The relativistic pseudopotentials (`rel`) are needed for SOC; the `*.ion.xml` must be next to the fdf. Without sisl: `python3 ../siesta2wtb-hsx.py calc.HSX -o ../out-interface` writes `siesta-SOC.dat` (add `--rmatrix` for `siesta-SOC_r.dat`).

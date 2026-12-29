@@ -50,7 +50,7 @@ qsub run_qe_paoflow.pbs
 ```
 
 The converter (`paoflow2wtb.py ../qe/tmp/mos2.save`) writes, in `out-interface/`, the model in both forms
-WanTiBEXOS reads: `paoflow-SOC.dat` (orthogonal Löwdin basis, `DFT= W`) and `tb-SOC.dat` with
+WanTiBEXOS reads: `paoflow-SOC.dat` with `basis_set-SOC-W` (orthogonal Löwdin basis, `DFT= W`) and `tb-SOC.dat` with
 `basis_set-SOC` (`DFT= S`, S(R) = 1), plus the position matrix `paoflow_r.dat` and `paoflow-info.txt`
 (projectability, checks). Options: `--configuration minimal|standard|extended` (PAOFLOW basis),
 `--pthr` (projectability threshold), `--shift`.

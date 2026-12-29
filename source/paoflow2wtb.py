@@ -76,7 +76,8 @@ the spinors PAOFLOW actually builds (calc_ylmg_so; see j_to_lm below).
 PAOFLOW's own j_to_lm_hamiltonian (3.0.0) is not used: its Clebsch-Gordan
 signs differ from those spinors, and its "lm" orbitals mix the spin between
 shells (the bands are the same, the spin character is not). The files
-are then <seedname>-SOC.dat, tb-SOC.dat and basis_set-SOC (spin 1, then -1);
+are then <seedname>-SOC.dat, tb-SOC.dat, basis_set-SOC (spin 1, then -1) and
+basis_set-SOC-W (alternating spin, for <seedname>-SOC.dat);
 tb-SOC.dat (DFT= "S") keeps the spin blocks, <seedname>-SOC.dat and
 <seedname>_r.dat (DFT= "W") alternate the spin of each orbital (orbital 1
 up, orbital 1 down, ...), the order of Wannier90's spinor models, which
@@ -285,8 +286,8 @@ def write_tbnp(path, R, HR, lat, efermi, kind="NP", SR=None):
 # PAOFLOW numbers the real harmonics as Quantum ESPRESSO does (calc_ylmg, lm = l^2 + m - 1),
 # m = 1..2l+1: p: pz, -px, -py; d: dz2, -dxz, -dyz, dx2-y2, dxy; f: fz3, -fxz2, -fyz2,
 # fz(x2-y2), fxyz, -fx(x2-3y2), -fy(3x2-y2). The minus signs (odd |m|, no Condon-Shortley
-# phase) are the phase of those orbitals: H(R) is written in PAOFLOW's orbitals as they are,
-# the basis_set names the orbital without the sign.
+# phase) are taken out (qe_sign) of H, S and the form factors: the orbitals of the files are
+# those named in basis_set.
 QE_TO_LM = {(0, 1): (0, 0),
             (1, 1): (1, 0), (1, 2): (1, 1), (1, 3): (1, -1),
             (2, 1): (2, 0), (2, 2): (2, 1), (2, 3): (2, -1), (2, 4): (2, 2), (2, 5): (2, -2),
@@ -299,19 +300,23 @@ ORBITAL_NAME = {(0, 0): "s",
                 (3, 1): "fxz2", (3, 2): "fz(x2-y2)", (3, 3): "fx(x2-3y2)"}
 
 
-def write_basis_set(path, orbitals, spins=(0,)):
+def qe_sign(orbitals):
+    """+1 or -1 of each orbital of PAOFLOW against its name in basis_set"""
+    return np.array([(-1.0) ** QE_TO_LM.get((o["l"], o["m"]), (0, 0))[1] for o in orbitals])
+
+
+def write_basis_set(path, orbitals, spins=(0,), alternate=False):
     """basis_set-NP/-SOC: index, species, centre (A), l, m (sisl convention), spin, orbital name;
-    spins (1, -1) for SOC: all the orbitals spin up, then all spin down (the order of tb-SOC.dat)"""
+    spins (1, -1) for SOC: all the orbitals spin up, then all spin down (the order of tb-SOC.dat), or with
+    alternate each orbital up, down (the order of <seedname>-SOC.dat)"""
+    rows = [(o, s) for o in orbitals for s in spins] if alternate else [(o, s) for s in spins for o in orbitals]
     with open(path, "w") as f:
-        f.write("bindex aspecie ax ay az l m spin orbital\n")
-        i = 0
-        for spin in spins:
-            for o in orbitals:
-                l, m = QE_TO_LM.get((o["l"], o["m"]), (o["l"], o["m"]))
-                name = ORBITAL_NAME.get((l, m), "l{}m{}".format(o["l"], o["m"]))
-                i += 1
-                f.write("{}   {}   {:.10f}   {:.10f}   {:.10f}   {}   {}   {}   {}\n".format(
-                    i, o["species"], o["tau"][0], o["tau"][1], o["tau"][2], l, m, spin, name))
+        f.write("#bindex aspecie ax ay az l m spin orbital\n")
+        for i, (o, spin) in enumerate(rows):
+            l, m = QE_TO_LM.get((o["l"], o["m"]), (o["l"], o["m"]))
+            name = ORBITAL_NAME.get((l, m), "l{}m{}".format(o["l"], o["m"]))
+            f.write("{}   {}   {:.10f}   {:.10f}   {:.10f}   {}   {}   {}   {}\n".format(
+                i + 1, o["species"], o["tau"][0], o["tau"][1], o["tau"][2], l, m, spin, name))
 
 
 ###############################################################################
@@ -728,7 +733,7 @@ def formfactors(pf, a, ff, model=None):
             else:
                 chi[ik, :, :, :npw] = A
         else:
-            chi[ik, :, 0, :npw] = atw
+            chi[ik, :, 0, :npw] = atw * qe_sign([{"l": int(b["l"]), "m": int(b["m"])} for b in basis])[:, None]
         spheres.append(tuple((np.array(idx)[:, None] + nk[:, None] * mill) % D[:, None]))
     del mills
     norm = float(np.prod(D)) / (float(np.prod(nk)) * np.sqrt(abs(np.linalg.det(lat))))
@@ -857,7 +862,7 @@ def j_shell_matrix(l):
 
 def j_to_lm(basis):
     """the unitary U (H_lm = U H_J U^dagger) from PAOFLOW's spinor basis records to real harmonics in spin blocks
-    (all the orbitals spin up, then the same orbitals spin down), and the lm orbitals (one spin)"""
+    (all the orbitals spin up, then the same orbitals spin down; with the signs of basis_set), and the lm orbitals (one spin)"""
     blocks, orbs, i = [], [], 0
     while i < len(basis):
         b = basis[i]
@@ -880,6 +885,7 @@ def j_to_lm(basis):
         o += k
     if np.abs(U.conj().T @ U - np.eye(2 * n)).max() > 1e-12:
         raise SystemExit("paoflow2wtb.py: the J -> lm matrix is not unitary")
+    U *= np.tile(qe_sign(orbs), 2)[:, None]
     return U, orbs
 
 
@@ -906,6 +912,8 @@ def convert(pf, a, kdft):
     else:
         orbs = [{"species": b["atom"], "label": b["label"], "l": int(b["l"]), "m": int(b["m"]),
                  "tau": np.asarray(b["tau"], dtype=float) * BOHR_A} for b in arry["basis"]]
+        sgn = qe_sign(orbs)
+        Hk = Hk * np.outer(sgn, sgn)[:, :, None, None, None]
     tau = np.array([o["tau"] for o in orbs])
     if soc:
         tau = np.concatenate([tau, tau])                  # spin up block, then spin down
@@ -968,6 +976,8 @@ def convert(pf, a, kdft):
     else:
         write_tbnp(tbname, R, HRs, lat, ef, kind, SRs)
     write_basis_set("basis_set-" + kind, orbs, (1, -1) if soc else (0,))
+    if soc:
+        write_basis_set("basis_set-SOC-W", orbs, (1, -1), alternate=True)
     lines = [head, "save directory: {}".format(os.path.abspath(a.savedir)),
              "orbitals {}, lattice vectors {}, pairs split between images {}".format(
                  nawf, len(R), int((nimg > 1).sum())),
@@ -987,8 +997,9 @@ def convert(pf, a, kdft):
     open(a.seedname + "-info.txt", "w").write("\n".join(lines) + "\n")
     print("\n".join(lines[:7] + (no["lines"] if no is not None else []) +
                     ([l for l in lines if "SOC check" in l or l.startswith("time reversal")] if soc else [])))
-    print("wrote {0}-{2}.dat {0}_r.dat (DFT= \"W\"), {1} basis_set-{2} (DFT= \"S\"{3}), "
-          "{0}-info.txt".format(a.seedname, tbname, kind, ", non-orthogonal PAO basis" if no is not None else ""))
+    print("wrote {0}-{2}.dat {0}_r.dat (DFT= \"W\"{4}), {1} basis_set-{2} (DFT= \"S\"{3}), "
+          "{0}-info.txt".format(a.seedname, tbname, kind, ", non-orthogonal PAO basis" if no is not None else "",
+                                ", basis_set-SOC-W" if soc else ""))
     return {"R": R, "SR": None if no is None else no["SR"]}
 
 
@@ -1031,6 +1042,9 @@ def nonortho_model(pf, a, Hk, R, nk, lat, soc, U, trsym, Eg):
     Sg = pao_overlap_k(arry, attr, kg, soc)                          # (nk, nawf, nawf), J basis for SOC
     if soc:
         Sg = np.einsum("ai,kij,bj->kab", U, Sg, U.conj())
+    else:
+        sgn = qe_sign([{"l": int(b["l"]), "m": int(b["m"])} for b in arry["basis"]])
+        Sg = Sg * np.outer(sgn, sgn)
     box = np.moveaxis(Sg.reshape(tuple(nk) + (nawf, nawf)), (3, 4), (0, 1))
     RS, SR0, _ = ws_fold(np.fft.fftn(box, axes=(2, 3, 4)) / float(N), nk, lat, _tau_of(R, nawf, arry, soc))
     _same_R(R, RS)
@@ -1064,6 +1078,8 @@ def nonortho_model(pf, a, Hk, R, nk, lat, soc, U, trsym, Eg):
     Sx = pao_overlap_k(arry, attr, kr, soc)
     if soc:
         Sx = np.einsum("ai,kij,bj->kab", U, Sx, U.conj())
+    else:
+        Sx = Sx * np.outer(sgn, sgn)
     dSk = float(np.abs(hr_to_hk(R, SR, kr) - Sx).max())
     lines = ["non-orthogonal PAO model (--nonortho, tb file): max |E(H_PAO, S) - E(PAOFLOW)| on the grid {:.2e} eV".format(dEg),
              "non-orthogonal PAO model: S(R) from the grid, max |S(k) - exact S(k)| at 4 k-points off the grid {:.2e}; "

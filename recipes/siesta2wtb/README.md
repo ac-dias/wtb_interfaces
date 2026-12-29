@@ -58,7 +58,7 @@ move the files:
 ```bash
 cd siesta-dft
 python3 ../siesta2wtb.py calc.fdf --rmatrix
-mv tb-soc* basis_set-soc system-info-soc.txt ../out-interface/
+mv tb-soc* basis_set-SOC system-info-soc.txt ../out-interface/
 ```
 
 It writes:
@@ -66,7 +66,7 @@ It writes:
 | file | what it is |
 |------|------------|
 | `tb-soc.bin` | the model: H(R) and S(R), eV and Å, spin up block then down (binary `WTBTB001`, read with `PARAMS_FORMAT= "binary"`; `--format text` writes `tb-soc.dat` instead) |
-| `basis_set-soc` | the basis: index, species, position, l, m, spin, orbital name |
+| `basis_set-SOC` | the basis: index, species, position, l, m, spin, orbital name |
 | `system-info-soc.txt` | what sisl read (spin type, number of orbitals, Fermi level) |
 | `tb-soc_r.dat` | with `--rmatrix`: the position matrix (`BSE_CENTER_FILE`), by quadrature of the orbitals of the `*.ion.xml` |
 | `tb-soc_ff.bin` | with `--formfactor --mesh NGX NGY NGZ`: the form factors (`BSE_FF_FILE`) |
@@ -89,7 +89,7 @@ drop `PARAMS_FORMAT`, or set it to `"text"`).
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/tb-soc.bin out-interface/basis_set-soc wtb/
+cp out-interface/tb-soc.bin out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```

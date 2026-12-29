@@ -46,7 +46,7 @@ Two families of interfaces exist:
 
 ## Real spherical harmonics and orbital names { #sec-lm }
 
-Every `basis_set-*` file uses the $(l,m)$ convention of sisl/SIESTA, $m=-l,\dots,l$:
+Every `basis_set-*` file uses the $(l,m)$ order of sisl/SIESTA, $m=-l,\dots,l$, and the orbitals of every file have the sign of their name (px $\propto+x$, dxz $\propto+xz$):
 
 
 |  $l$  |   $m=-3$   | $m=-2$ | $m=-1$ | $m=0$ | $m=1$ |   $m=2$   |   $m=3$    |
@@ -59,7 +59,7 @@ Every `basis_set-*` file uses the $(l,m)$ convention of sisl/SIESTA, $m=-l,\dots
 
 The last column of `basis_set-*` is the name of the table (`l<l>m<m>` outside it). Codes with other orders or signs are converted:
 
--   **FHI-aims**: same order; the real harmonics carry the Condon–Shortley phase $(-1)^m$ for $m>0$ (px, dxz, fxz2, fx(x2-3y2) with the opposite sign). In the real-space route the interface flips the sign of those orbitals in $H$, $S$ and the SOC matrices.
+-   **FHI-aims**: same order; the real harmonics carry the Condon–Shortley phase $(-1)^m$ for $m>0$ (px, dxz, fxz2, fx(x2-3y2) with the opposite sign). The interface flips the sign of those orbitals in $H$, $S$ and the SOC matrices.
 
 -   **ABACUS**: order $m=0,1,-1,2,-2,\dots$ and harmonics $(-1)^m$ times the usual ones: the sign of the odd-$m$ orbitals is flipped (in $H$, $S$, $\mathbf{r}$ and the form factors); the order of ABACUS is kept and named.
 
@@ -67,9 +67,13 @@ The last column of `basis_set-*` is the name of the table (`l<l>m<m>` outside it
 
 -   **CRYSTAL**: S: s; SP: s px py pz; P: px py pz; D: dz2 dxz dyz dx2-y2 dxy; F: fz3 fxz2 fyz2 fz(x2-y2) fxyz fx(x2-3y2) fy(3x2-y2): kept and named.
 
--   **Quantum ESPRESSO/PAOFLOW**: $m=1..2l+1$ of QE (p: pz, $-$px, $-$py; d: dz2, $-$dxz, $-$dyz, dx2-y2, dxy): the matrices stay in PAOFLOW’s orbitals, the basis file gives the name without the sign.
+-   **Quantum ESPRESSO/PAOFLOW**: $m=1..2l+1$ of QE (p: pz, $-$px, $-$py; d: dz2, $-$dxz, $-$dyz, dx2-y2, dxy): the interface takes the signs out of $H$, $S$ and the form factors.
 
--   **SIESTA, DFTB+, CP2K, GPAW, PySCF**: already the sisl convention (PySCF: p in the order x y z).
+-   **Wannier90**: $mr=1..2l+1$ (p: pz px py; d: dz2 dxz dyz dx2-y2 dxy), positive signs. The names are those of the projections and hold for `num_iter = 0`: the localization can mix the orbitals of a shell (MoS$_2$ with SOC: dz2, dx2-y2 and dxy of Mo after 300 iterations); the bands stay right, but orbital characters and $\langle\mathbf{L}\rangle$ lose their meaning.
+
+-   **SIESTA, HONPAS**: same order; the real harmonics are $(-1)^m$ times those of the table ($-$px, $-$py, $-$dxz, $-$dyz, …): the interfaces take the sign out of $H$, $S$, $\mathbf{r}$ and the form factors.
+
+-   **DFTB+, CP2K, GPAW, PySCF**: already the convention of the table (PySCF: p in the order x y z).
 
 -   **Turbomole**: p: x y z; d: dz2 dxz dyz dxy dx2-y2; f: fz3 fxz2 fyz2 fxyz fz(x2-y2) fx(x2-3y2) and $-$fy(3x2-y2) (found by $C^\dagger SC=1$): the interface changes the sign of the last one, so the names are exact.
 

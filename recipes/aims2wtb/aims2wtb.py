@@ -550,9 +550,9 @@ def read_atoms_from_geometry(filename="geometry.in"):
     return atoms
 
 
-def write_basis_set(directory, nbasis, pol_flag):
-    """basis_set-<NP|SP> of the aims run in directory; None (and why) when the basis of
-    control.in does not give the nbasis functions per spin of the matrices"""
+def basis_rows(directory, nbasis):
+    """[(species, position, l, m)] of the nbasis functions per spin of the aims run in directory; None (and why)
+    when the basis of control.in does not give them"""
     radial = read_species_radial_l(os.path.join(directory, "control.in"))
     atoms = read_atoms_from_geometry(os.path.join(directory, "geometry.in"))
     missing = sorted({s for s, _ in atoms if s not in radial})
@@ -566,10 +566,25 @@ def write_basis_set(directory, nbasis, pol_flag):
     if len(rows) != nbasis:
         return None, ("control.in gives {} basis functions, the matrices have {} (aims removed "
                       "nearly dependent functions?)".format(len(rows), nbasis))
+    return rows, None
+
+
+def aims_sign(ms):
+    """FHI-aims's real harmonics carry the Condon-Shortley phase: (-1)^m for m > 0 (px, dxz, fxz2, fx(x2-3y2)
+    come with the opposite sign; found on the overlap of MoS2)"""
+    ms = np.asarray(ms)
+    return np.where((ms > 0) & (ms % 2 == 1), -1.0, 1.0)
+
+
+def write_basis_set(directory, nbasis, pol_flag):
+    """basis_set-<NP|SP|SOC> of the aims run in directory; None (and why) as in basis_rows"""
+    rows, why = basis_rows(directory, nbasis)
+    if rows is None:
+        return None, why
     name = "basis_set-" + pol_flag
     spins = (0,) if pol_flag == "NP" else (1, -1)          # SP and SOC: up block, then down block
     with open(name, "w") as f:
-        f.write("bindex aspecie ax ay az l m spin orbital\n")
+        f.write("#bindex aspecie ax ay az l m spin orbital\n")
         b = 0
         for spin in spins:
             for sp, pos, l, m in rows:
@@ -799,9 +814,16 @@ def main_generator_hamiltonian(nk,directory,shift=False,method='vec',force_h=Fal
     print("\n[INFO] Overlap Matrix in Real Space:")
     check=analyze_matrices(SR_dict)
     print("\n[INFO] Write in Wantibexos format...")
+    dim = next(iter(HR_dict.values())).shape[0]
+    rows, why = basis_rows(directory, dim // 2 if is_spin else dim)
+    if rows is None:
+        print("[WARNING] {}: H and S keep the signs of FHI-aims (-px, -dxz, ...)".format(why))
+    else:
+        sgn = np.tile(aims_sign([m for _, _, _, m in rows]), 2 if is_spin else 1)
+        HR_dict = {k: h * np.outer(sgn, sgn) for k, h in HR_dict.items()}
+        SR_dict = {k: s * np.outer(sgn, sgn) for k, s in SR_dict.items()}
     write_wantibexos(HR_dict,SR_dict,scisor,directory, polarization.upper(), fmt)
     print("\n[INFO] Complete. Created a file {} !".format("fhi_tb.bin" if fmt == "binary" else "fhi_tb.ham"))
-    dim = next(iter(HR_dict.values())).shape[0]
     bname, why = write_basis_set(directory, dim // 2 if is_spin else dim, polarization.upper())
     print("[INFO] {} ({})".format("Created " + bname if bname else "basis_set not written", why))
     print("\n[DONE] All tasks completed.\n")
@@ -962,7 +984,7 @@ def main_realspace(filename, directory, name, soc, efermi, nelec, rmatrix=False,
     # (a gauge change) makes the orbitals of the file the usual real harmonics named in basis_set-*
     ms = np.array([m for sp_, _ in atoms for l in sorted(set(radial[sp_]))
                    for _ in range(radial[sp_].count(l)) for m in range(-l, l + 1)])
-    sign = np.where((ms > 0) & (ms % 2 == 1), -1.0, 1.0)
+    sign = aims_sign(ms)
     cells = realspace_tb(data, soc, sign)
     lat = data[2]
     if efermi is None:

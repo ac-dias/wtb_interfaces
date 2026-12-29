@@ -295,7 +295,7 @@ def write_basis_set(filepath, out_dim, out_dir):
         return None, "{} orbitals in the table, the matrices have {}".format(len(orbs), out_dim)
     name = os.path.join(out_dir, "basis_set-" + kind)
     with open(name, "w") as f:
-        f.write("bindex aspecie ax ay az l m spin orbital\n")
+        f.write("#bindex aspecie ax ay az l m spin orbital\n")
         b = 0
         for spin in spins:
             for sp, pos, l, m in orbs:

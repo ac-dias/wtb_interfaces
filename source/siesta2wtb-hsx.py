@@ -32,7 +32,8 @@ the orbitals, H_ij(R) = <i,0|H|j,R> = stored(row j, column i at -R); spin compon
 non-collinear (4): H11, H22, Re H12, -Im H12 (SIESTA's H12 = D2 - i D3); spin-orbit (8): H11 = D0 + i D4,
 H22 = D1 + i D5, H12 = D2 + i D3 (sign of D3 changed as above), H21 = D6 + i D7. E_F is subtracted from the
 spin-diagonal blocks (H - E_F S). Orbitals: atom by atom, the (n, l, zeta) of the species with m = -l..l (the
-convention of sisl, the one of every interface).
+order of sisl, the one of every interface). SIESTA's real harmonics are (-1)^m times the functions named in
+basis_set-* (-px, -py, -dxz, -dyz, ...): the sign is taken out of H, S, the position matrix and the form factors.
 
 Fixed total spin (FixSpin/Spin.Fix): SIESTA has one Fermi level per spin. SIESTA 5: the down block of the HSX file
 (and so of the model) differs from the down bands of SIESTA's .bands/.EIG by Fermi_up - Fermi_dn (a constant); the
@@ -218,11 +219,15 @@ def read_hsx(path, xv=None, eig=None, efermi=None):
 def matrices(d):
     """{R: (H(R) - E_F S(R), S(R))} in the WanTiBEXOS basis (NP: n; SP and SOC: 2n, spin up block first) and the type"""
     no, nspin = d["no"], d["nspin"]
-    D = d["H"].copy()
+    # SIESTA's real harmonics are (-1)^m times those named in basis_set-* (-px, -py, -dxz, -dyz, ...)
+    sgn = np.array([(-1.0) ** m for _, _, m in d["orbitals"]])
+    ss = sgn[d["rows"]] * sgn[d["cols"]]
+    D = d["H"] * ss[:, None]
+    dS = d["S"] * ss
     if nspin in (4, 8):
         D[:, 3] = -D[:, 3]                              # SIESTA's H12 = D2 - i D3 -> D2 + i D3 (sisl)
     for s in range(min(nspin, 2)):                      # E_F on the spin-diagonal components
-        D[:, s] -= d["Ef"] * d["S"]
+        D[:, s] -= d["Ef"] * dS
     kind = {1: "NP", 2: "SP", 4: "SOC", 8: "SOC"}.get(nspin)
     if kind is None:
         raise SystemExit(f"nspin = {nspin} is not supported")
@@ -235,7 +240,7 @@ def matrices(d):
     cells = {}
     for k, Rk in enumerate(keys):
         sel = inv == k
-        a, b, v, s = i_[sel], j_[sel], D[sel], d["S"][sel]
+        a, b, v, s = i_[sel], j_[sel], D[sel], dS[sel]
         H = np.zeros((nb, nb), complex)
         S = np.zeros((nb, nb))
         S[a, b] = s
@@ -707,7 +712,7 @@ def compute(writer, grid, groups, R, Qsets, offsets=(0,)):
 # The orbitals of the *.ion.xml files SIESTA writes next to the run (SIESTA 4 and 5), built as sisl builds them
 # (siesta2wtb.py uses sisl): the radial table holds R(r)/r^l on r = i*delta (bohr); phi(r) = f(|r|) Y_lm(r) with
 # f(r) = table(r) r^l (bohr^-3/2 -> A^-3/2), a cubic spline through the points (scipy UnivariateSpline, k=3, s=0),
-# zero beyond the cutoff radius of the file; Y_lm the real harmonics of SIESTA (sisl's _rspherical_harm), m = -l..l
+# zero beyond the cutoff radius of the file; Y_lm the real harmonics of SIESTA (sisl's _rspherical_harm) times (-1)^m, m = -l..l
 # for each (n, l, zeta), in the order of the file.
 def _ylm_factor(l, m):
     from math import factorial, pi, sqrt
@@ -725,7 +730,7 @@ class Orbital:
         from scipy.interpolate import UnivariateSpline
         self.n, self.l, self.m, self.zeta, self.R = n, l, m, zeta, R
         self.spline = UnivariateSpline(r, f, k=3, s=0, ext=1, check_finite=False)
-        self.fac = _ylm_factor(l, m)
+        self.fac = _ylm_factor(l, m) * (-1) ** m      # the sign of basis_set-*, as in matrices()
 
     def psi(self, v):
         from scipy.special import lpmv
