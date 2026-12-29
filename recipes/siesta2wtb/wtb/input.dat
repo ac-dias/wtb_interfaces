@@ -3,6 +3,7 @@ SYSDIM= "2D"
 DFT= S
 
 PARAMS_FILE= "tb-soc.bin"
+BASIS_SET= "basis_set-soc"
 PARAMS_FORMAT= "binary"
 KPATH_FILE= "kpoints.dat"
 OUTPUT= "./out/"

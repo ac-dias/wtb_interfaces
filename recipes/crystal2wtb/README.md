@@ -78,7 +78,7 @@ in-plane G vectors enter (CRYSTAL sets the vacuum direction to 500 Å).
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/crystal-SOC.dat wtb/
+cp out-interface/crystal-SOC.dat out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```

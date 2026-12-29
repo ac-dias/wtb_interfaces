@@ -83,7 +83,7 @@ harmonics carry the Condon-Shortley phase (see the `PATCH_README.md`).
 
 ```bash
 cd aims/2_bands && qsub run_aims.pbs      # band100*.out (SOC) and band100*.out.no_soc
-cp out-interface/aims-SOC.dat wtb/
+cp out-interface/aims-SOC.dat out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```

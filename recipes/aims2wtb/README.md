@@ -94,7 +94,7 @@ and `geometry.in`). Options: `--polarization sp` for a spin-polarized run, `--sc
 
 ```bash
 cd aims/2_bands && qsub run_aims.pbs            # band100*.out
-cp out-interface/fhi_tb.ham wtb/
+cp out-interface/fhi_tb.ham out-interface/basis_set-NP wtb/
 cd wtb
 wtb.x < input.dat
 ```

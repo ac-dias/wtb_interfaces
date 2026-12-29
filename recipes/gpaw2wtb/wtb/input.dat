@@ -3,6 +3,7 @@ SYSDIM= "2D"
 DFT= S
 
 PARAMS_FILE= "gpaw-NP.dat"
+BASIS_SET= "basis_set-NP"
 KPATH_FILE= "kpoints.dat"
 OUTPUT= "./out/"
 CALC_DATA= "./out/"

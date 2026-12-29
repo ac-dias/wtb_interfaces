@@ -41,7 +41,7 @@ the spin-orbit terms, the position matrix, the form factors, the recipes and the
 | file | WanTiBEXOS input | content |
 |------|------------------|---------|
 | tight-binding model | `PARAMS_FILE` | `DFT= S`: H(R) and S(R) of a non-orthogonal basis (text, or the binary `WTBTB001` layout with `PARAMS_FORMAT= "binary"`); `DFT= W`: H(R) of an orthogonal basis (WanTiBEXOS header + Wannier90 `hr.dat`) |
-| `basis_set-<TYPE>` | — | one line per basis function: index, species, position, l, m, spin, orbital name (documentation of the basis) |
+| `basis_set-<TYPE>` | `BASIS_SET` | one line per basis function: index, species, position, l, m, spin, orbital name (mandatory in every calculation) |
 | position matrix `*_r.dat` | `BSE_CENTER_FILE` | ⟨i,0\|**r**\|j,R⟩ in the layout of Wannier90's `seedname_r.dat` |
 | form factors `*_ff.bin` | `BSE_FF_FILE` | ⟨i,0\|e^{iQ·r}\|j,R⟩ for the Q vectors of the BSE (direct term on the BSE k mesh, exchange term up to a cutoff) |
 

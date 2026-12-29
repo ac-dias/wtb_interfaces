@@ -54,7 +54,7 @@ chemical potential (`--efermi` to choose it). Drop `--rmatrix`/`--formfactor` fo
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/openmx-SOC.dat wtb/
+cp out-interface/openmx-SOC.dat out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```

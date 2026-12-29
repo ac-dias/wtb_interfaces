@@ -13,7 +13,7 @@ yaehmop --soc MoS2_soc.dat MoS2.bind MoS2_params.dat > yaehmop.log
 python3 ../yaehmop2wtb.py MoS2.bind -o ../out-interface --rmatrix --params MoS2_params.dat
 
 # 3) WanTiBEXOS band structure
-cp ../out-interface/huckel-SOC.dat ../wtb/
+cp ../out-interface/huckel-SOC.dat ../out-interface/basis_set-SOC ../wtb/
 cd ../wtb
 mkdir -p out
 wtb.x < input.dat > wtb.log

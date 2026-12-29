@@ -59,7 +59,7 @@ CP2K refer to the atoms wrapped into [−½, ½) (handled by the interface).
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/cp2k-NP.dat wtb/
+cp out-interface/cp2k-NP.dat out-interface/basis_set-NP wtb/
 cd wtb
 wtb.x < input.dat
 ```

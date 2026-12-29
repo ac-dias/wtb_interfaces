@@ -7,7 +7,7 @@ All interfaces write the same kinds of files; only the prefix changes (`<name>` 
 |:---|:---|:---|
 | `<name>-<TYPE>.dat`, `tb-<type>.bin` | `PARAMS_FILE` | model, `DFT= S` (text or binary) |
 | `<seed>-<TYPE>.dat` | `PARAMS_FILE` | model, `DFT= W` (Wannier90, PAOFLOW) |
-| `basis_set-<TYPE>` | — | description of the basis |
+| `basis_set-<TYPE>` | `BASIS_SET` | the basis of the model (mandatory in every calculation) |
 | `<name>-<TYPE>_r.dat` | `BSE_CENTER_FILE` | position matrix |
 | `<name>-<TYPE>_ff.bin` | `BSE_FF_FILE` | form factors |
 
@@ -156,7 +156,7 @@ One line per basis function, in the order of the matrices:
 56  Mo   0.00000000   1.82442018   11.58500000   0   0  -1   s
 ```
 
-index, species, position (Å), $l$, $m$ (Sec. [Real spherical harmonics and orbital names](conventions.md#sec-lm)), spin ($1$ up, $-1$ down; for NP all 1) and orbital name. It documents the basis (WanTiBEXOS does not read it today, so the columns may evolve). For SOC the spin-up block comes first, then the spin-down block (Wannier90: alternating). phonopy writes instead `basis_phonon.dat`: species, mass (amu), position and Cartesian component x/y/z of the displacement.
+index, species, position (Å), $l$, $m$ (Sec. [Real spherical harmonics and orbital names](conventions.md#sec-lm)), spin ($1$ up, $-1$ down; for NP all 0) and orbital name. WanTiBEXOS reads it with `BASIS_SET=`, which is mandatory in every calculation, and checks the number of functions and the spin column against the model. For SOC the spin-up block comes first, then the spin-down block (Wannier90: alternating). phonopy writes instead `basis_phonon.dat`: species, mass (amu), position and Cartesian component x/y/z of the displacement.
 
 ## The position matrix `*_r.dat` { #sec-out-r }
 

@@ -55,7 +55,7 @@ innermost index (reordered into spin blocks).
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/abacus-SOC.dat wtb/
+cp out-interface/abacus-SOC.dat out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```

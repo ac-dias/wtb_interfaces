@@ -114,6 +114,9 @@ cd wtb
 wtb.x < input.dat
 ```
 
+> **Note:** WanTiBEXOS versions with the mandatory `BASIS_SET=` keyword do not run this input: phonon models have
+> no `basis_set` file and will be handled separately in WanTiBEXOS. Use an earlier `wtb.x` for this step.
+
 `wtb/input.dat` reads `tb_phonon.dat` and `kpoints_phonon.dat`; the bands land in `wtb/out/bands.dat`. Two
 points of the input are particular to phonons:
 

@@ -57,7 +57,7 @@ against the log. `--formfactor --mesh 12 12 1` adds the form factors (bipolar qu
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/gaussian-NP.dat wtb/
+cp out-interface/gaussian-NP.dat out-interface/basis_set-NP wtb/
 cd wtb
 wtb.x < input.dat
 ```

@@ -253,7 +253,7 @@ does not need it.
 ### Step 4: run WanTiBEXOS
 
 ```bash
-cp ../out-interface/huckel-SOC.dat ../wtb/
+cp ../out-interface/huckel-SOC.dat ../out-interface/basis_set-SOC ../wtb/
 cd ../wtb
 mkdir -p out
 wtb.x < input.dat > wtb.log
@@ -268,6 +268,7 @@ SYSDIM= "2D"                   ! a monolayer
 DFT= S                         ! non-orthogonal model: H and S (the format of siesta2wtb.py and yaehmop2wtb.py)
 
 PARAMS_FILE= "huckel-SOC.dat"  ! the file written in step 3
+BASIS_SET= "basis_set-SOC"     ! its basis, written in step 3 (mandatory)
 KPATH_FILE= "kpoints.dat"      ! the k path for the bands
 OUTPUT= "./out/"
 CALC_DATA= "./out/"

@@ -49,7 +49,7 @@ Gaussian pairs).
 ### Step 3: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/pyscf-SOC.dat wtb/
+cp out-interface/pyscf-SOC.dat out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```

@@ -89,7 +89,7 @@ drop `PARAMS_FORMAT`, or set it to `"text"`).
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/tb-soc.bin wtb/
+cp out-interface/tb-soc.bin out-interface/basis_set-soc wtb/
 cd wtb
 wtb.x < input.dat
 ```

@@ -17,7 +17,7 @@
 Every recipe ends by copying the model to `wtb/` and running `wtb.x`:
 
 ```bash
-cp out-interface/<model file> wtb/
+cp out-interface/<model file> out-interface/basis_set-<TYPE> wtb/
 cd wtb
 wtb.x < input.dat
 ```
@@ -29,6 +29,7 @@ NTHREADS= 4
 SYSDIM= "2D"
 DFT= S
 PARAMS_FILE= "openmx-SOC.dat"
+BASIS_SET= "basis_set-SOC"
 KPATH_FILE= "kpoints.dat"
 OUTPUT= "./out/"
 CALC_DATA= "./out/"

@@ -79,7 +79,7 @@ difference between the eigenvalues of the model and riper's on the mesh and at Î
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/turbomole-SOC.dat wtb/
+cp out-interface/turbomole-SOC.dat out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```

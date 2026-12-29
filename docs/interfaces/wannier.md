@@ -64,6 +64,7 @@ The menu (`wtb_interfaces.py`, Wannier90 entry) asks whether the model is SP and
 ```
 DFT= W
 PARAMS_FILE= "fe-SP.dat"
+BASIS_SET= "basis_set-SP"
 BSE_CENTER_FILE= "fe-SP_r.dat"   ! for the BSE
 BSE_FF_FILE= "fe-SP_ff.bin"      ! with --formfactor
 ```

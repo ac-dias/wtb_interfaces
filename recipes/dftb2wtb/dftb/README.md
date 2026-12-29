@@ -57,7 +57,7 @@ is printed against DFTB+'s S(R).
 
 ## Bands with WanTiBEXOS
 
-`../wtb/input.dat` reads `dftb.ham` (`DFT= S`) and `../wtb/kpoints.dat` (Γ–M–K–Γ): copy `dftb.ham` into
+`../wtb/input.dat` reads `dftb.ham` (`DFT= S`) and `../wtb/kpoints.dat` (Γ–M–K–Γ): copy `dftb.ham` and `basis_set-SOC` into
 `../wtb/` and run `wtb.x < input.dat` there.
 
 ## Interface options

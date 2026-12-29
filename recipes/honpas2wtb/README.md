@@ -65,7 +65,7 @@ mesh repeat the command with the new `--mesh` and `--ff-only`.
 ### Step 3: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/honpas-SOC.dat wtb/
+cp out-interface/honpas-SOC.dat out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```

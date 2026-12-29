@@ -2,6 +2,7 @@
 yaehmop/MoS2.bind.*
 yaehmop/yaehmop.log
 wtb/huckel-SOC.dat
+wtb/basis_set-SOC
 wtb/out/
 wtb/wtb.log
 wtb/bands.png

@@ -63,7 +63,7 @@ The model is exact on the mesh points: its eigenvalues there are GPAW's `soc_eig
 ### Step 3: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/gpaw-SOC.dat wtb/
+cp out-interface/gpaw-SOC.dat out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```

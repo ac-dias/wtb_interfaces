@@ -54,7 +54,7 @@ PAW correction (S = S0 + P†ΔO P): the position matrix of the pseudo basis fun
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/gpaw-NP.dat wtb/
+cp out-interface/gpaw-NP.dat out-interface/basis_set-NP wtb/
 cd wtb
 wtb.x < input.dat
 ```

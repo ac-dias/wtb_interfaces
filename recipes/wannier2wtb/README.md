@@ -63,7 +63,7 @@ file follows that order. `mos2_r.dat` is used as it is (`BSE_CENTER_FILE`).
 ### Step 4: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/mos2-SOC.dat wtb/
+cp out-interface/mos2-SOC.dat out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```

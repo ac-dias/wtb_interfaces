@@ -58,7 +58,7 @@ WanTiBEXOS reads: `paoflow-SOC.dat` (orthogonal Löwdin basis, `DFT= W`) and `tb
 ### Step 3: bands with WanTiBEXOS
 
 ```bash
-cp out-interface/tb-SOC.dat wtb/
+cp out-interface/tb-SOC.dat out-interface/basis_set-SOC wtb/
 cd wtb
 wtb.x < input.dat
 ```
