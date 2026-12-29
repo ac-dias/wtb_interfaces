@@ -2,9 +2,9 @@
 """
 wannier2wtb.py: a Wannier90 model as WanTiBEXOS input (DFT= "W").
 
-    python3 wannier2wtb.py seedname [--efermi E]
+    python3 wannier2wtb.py seedname [--efermi E] [--rmat-2d]
                            [--formfactor --mesh NGX NGY NGZ [--ff-ecut 100]
-                            [--ff-radius 5.0] [--yes]]
+                            [--ff-radius 5.0] [--ff-unk [--ff-save] | --ff-load] [--yes]]
     python3 wannier2wtb.py seed_up --down seed_dn [--efermi E] [-o PREFIX]     (spin polarized)
                            [--formfactor --mesh NGX NGY NGZ ...]
 
@@ -18,7 +18,9 @@ on no atom ('random'). TYPE is SOC for a spinor model (spinors = true:
 spinor_projections in seedname.nnkp, or spinors in seedname.win; the spin of
 each function in Wannier90's order, up and down alternating per projection)
 and NP otherwise (--type to force it). The Wannier90 position matrix
-seedname_r.dat (write_rmn = .true.) is BSE_CENTER_FILE as it is. The hr.dat
+seedname_r.dat (write_rmn = .true.) is BSE_CENTER_FILE as it is; for a layer
+with one k point along z use --rmat-2d, which writes seedname_r2d.dat with the
+z dipoles corrected (see rmat_2d below). The hr.dat
 must not need use_ws_distance (WanTiBEXOS does not apply seedname_wsvec.dat).
 
 Spin-polarized (SP) models: Wannier90 treats the two spin channels in two
@@ -52,11 +54,20 @@ are normalised on the grid and their phases are recovered from
 seedname_r.dat: the position matrix of the plotted functions against
 Wannier90's own, pair by pair along the largest elements. Real Wannier
 functions only (no spin-orbit; the Im/Re ratio Wannier90 prints is small).
+With --ff-unk the functions are built, complex, from the UNK files and the
+rotations of seedname.chk: no plots, no phases to recover, and spinor models
+too (UNKnnnnn.NC). The files must be those of the run that wrote the .chk.
+The UNK files of VASP (LWRITE_UNK = .TRUE.) hold the pseudo wave functions,
+without the PAW augmentation: max |F(R;0) - delta| shows what is missing.
+--ff-save keeps the functions in seedname_wf.bin (complex, single precision),
+much smaller than the UNK files; --ff-load computes other form factors from it.
 The radius of function m is --ff-radius times the square root of its spread;
 the radii set the lattice vectors of the file, whose size is printed (and
 above 1 GB confirmed) before the plots are read; --yes skips the question.
 """
 import argparse
+import hashlib
+import multiprocessing
 import os
 import re
 import sys
@@ -586,6 +597,11 @@ def main_sp(a):
         Rs = {tuple(r) for c, rr in ((cen_u, rad_u), (cen_d, rad_d)) for r in lattice_vectors(lat_u, c, rr, per)}
         R = np.array(sorted(Rs), dtype=int).reshape(-1, 3)
         R = R[np.lexsort((R[:, 2], R[:, 1], R[:, 0], np.abs(R).sum(axis=1)))]
+        weights = None
+        if a.ff_unk or a.ff_load:
+            weights = ws_weights(lat_u, np.vstack([cen_u, cen_d]), R, nk_u)
+            keep = weights.any(axis=(1, 2))
+            R, weights = R[keep], weights[keep]
         Qd, Qe = direct_q(lat_u, a.mesh), exchange_g(lat_u, a.ff_ecut)
         ffname = "{}-SP_ff.bin".format(prefix)
         confirm_size(ffname, nu + nd, len(R), len(Qd) + len(Qe), a.yes, len(Qd), len(Qe))
@@ -619,15 +635,15 @@ def main_sp(a):
     if not a.formfactor:
         return 0
 
-    chu = channel_functions(up, lat_u, cen_u, rad_u, nk_u)
-    chd = channel_functions(dn, lat_u, cen_d, rad_d, nk_d, offset=nu)
+    chu = channel_functions(up, lat_u, cen_u, rad_u, nk_u, unk=a.ff_unk, save=a.ff_save, load=a.ff_load)
+    chd = channel_functions(dn, lat_u, cen_d, rad_d, nk_d, offset=nu, unk=a.ff_unk, save=a.ff_save, load=a.ff_load)
     grid = chu["grid"]
     if np.any(chd["grid"].M != grid.M):
         raise SystemExit("the plots of {} ({}x{}x{} per cell) and {} ({}x{}x{}) are on different grids".format(
             up, *grid.M, dn, *chd["grid"].M))
     wr = FFWriter(ffname, lat_u, np.vstack([cen_u, cen_d]), R, np.vstack([Qd, Qe]), len(Qd), a.mesh, a.ff_ecut)
     for ch in (chu, chd):                  # each channel with itself only: the blocks between spins stay zero
-        compute(wr, grid, ch["groups"], R, [(Qd, 0), (Qe, len(Qd))])
+        compute_spins(wr, grid, ch["spins"], R, [(Qd, 0), (Qe, len(Qd))], weights, a.ff_nproc)
     wr.close()
     dS = ff_overlap_check(ffname, Qd, R, [(0, nu), (nu, nu + nd)])
     print("form factors: {} written (BSE_FF_FILE; {} up + {} down functions, the order of {}-SP.dat; grid "
@@ -670,6 +686,313 @@ def plotted_groups(seed, lat, centres, radius, nk):
         groups.append(Group([m], centres[m], radius[m], lo=lo,
                                 values=(data / np.sqrt(norm))[None].astype(np.float32), periodic=per))
     return groups, grid, np.array(norms)
+
+
+###############################################################################
+# --ff-unk: the Wannier functions from the Bloch states (UNK files) and the
+# rotations of seedname.chk, instead of the .xsf plots,
+#
+#   w_ns(r) = 1/N sum_k sum_m V_mn(k) exp(ik.r) u_mks(r),   V = U_opt U,
+#
+# complex and with their phases, one or two spin components s: spinor models
+# too (the plots keep one real function). They fill the supercell of the k mesh.
+
+def read_records(path):
+    """the records of a Fortran sequential unformatted file"""
+    with open(path, "rb") as f:
+        while True:
+            h = f.read(4)
+            if not h:
+                return
+            n = int(np.frombuffer(h, "<i4")[0])
+            d = f.read(n)
+            if len(d) != n or f.read(4) != h:
+                raise SystemExit("{}: not a complete Fortran unformatted file".format(path))
+            yield d
+
+
+def read_chk(path):
+    """num_bands, the excluded bands (from 0), k mesh, k points (crystal) and, for each k, the bands of the outer window
+    (among the num_bands that are not excluded) and V (window bands, nw)"""
+    rec = read_records(path)
+    ints = lambda: np.frombuffer(next(rec), "<i4")
+    next(rec)                                              # header
+    nb = int(ints()[0])
+    next(rec)                                              # how many are excluded
+    excluded = ints() - 1
+    for _ in range(2):                                     # the two lattices
+        next(rec)
+    nk = int(ints()[0])
+    mesh = ints().astype(int)
+    kpt = np.frombuffer(next(rec), "<f8").reshape(nk, 3)
+    next(rec)                                              # nntot
+    nw = int(ints()[0])
+    next(rec)                                              # checkpoint
+    win, opt = np.ones((nk, nb), bool), None
+    if ints()[0]:                                          # disentanglement
+        next(rec)                                          # omega_invariant
+        win = ints().reshape(nk, nb) != 0
+        next(rec)                                          # ndimwin
+        opt = np.frombuffer(next(rec), "<c16").reshape(nk, nw, nb).transpose(0, 2, 1)
+    U = np.frombuffer(next(rec), "<c16").reshape(nk, nw, nw).transpose(0, 2, 1)
+    bands = [np.flatnonzero(w) for w in win]
+    V = [U[k] if opt is None else opt[k, :len(bands[k])] @ U[k] for k in range(nk)]
+    return nb, excluded, mesh, kpt, bands, V
+
+
+def rmat_2d(seed, lat, centres):
+    """seedname_r2d.dat: seedname_r.dat of a layer (one k point along a3, normal to the layer) with z recomputed from
+    seedname.mmn and seedname.chk. With b = 2 pi/c, Wannier90 writes z = <m0| sin(b z) |nR>/b, which has the sign of
+    cos(b z0) for a layer at z0: here the origin of each pair is the midpoint of its centres, and the centres
+    (R = 0, m = n) are those of the .wout in one contiguous layer. x and y are copied."""
+    nb, _, mesh, kpt, bands, V = read_chk(seed + ".chk")
+    nk, nw = len(kpt), len(centres)
+    if mesh[2] != 1 or max(abs(lat[2, :2]).max(), abs(lat[:2, 2]).max()) > 1e-4:
+        raise SystemExit("--rmat-2d is for a layer in the xy plane: a3 along z and one k point along it")
+    b = 2 * np.pi / abs(lat[2, 2])
+    M, seen = np.zeros((2, nk, nw, nw), complex), 0                   # <m,k| exp(-+ i b z) |n,k>
+    with open(seed + ".mmn", "rb") as f:
+        f.readline()
+        head = [int(x) for x in f.readline().split()]
+        if head[:2] != [nb, nk]:
+            raise SystemExit("{0}.mmn and {0}.chk are not of the same run (bands or k points)".format(seed))
+        for _ in range(nk * head[2]):
+            k, k2, g1, g2, g3 = (int(x) for x in f.readline().split())
+            start = f.tell()
+            size = len(f.readline()) * nb * nb                       # lines of fixed length
+            f.seek(start)
+            if k == k2 and g1 == g2 == 0 and abs(g3) == 1:
+                m = np.array(f.read(size).split(), float).reshape(nb, nb, 2) @ [1, 1j]
+                i = bands[k - 1]
+                M[(1 - g3) // 2, k - 1] = V[k - 1].conj().T @ m.T[np.ix_(i, i)] @ V[k - 1]
+                seen += 1
+            else:
+                f.seek(size, 1)
+    if seen != 2 * nk:
+        raise SystemExit("{}.mmn: no overlaps with the neighbours G = (0, 0, +-1) of every k point".format(seed))
+    z = centres[:, 2]
+    z0 = np.angle(np.exp(1j * b * z).sum()) / b
+    z = z0 + (z - z0 + np.pi / b) % (2 * np.pi / b) - np.pi / b
+    z += 2 * np.pi / b * np.round((centres[:, 2].mean() - z.mean()) * b / (2 * np.pi))
+    phase = np.exp(1j * b * (z[:, None] + z) / 2)
+
+    def position(M, R):
+        """z of hamiltonian_write_rmn of Wannier90: the logarithm on the diagonal, the overlaps off it"""
+        A = np.einsum("k,skmn->smn", np.exp(-2j * np.pi * kpt @ R) / nk, M)
+        r = 0.5j / b * (A[0] - A[1])
+        arg = np.angle(np.einsum("skmm->skm", M))
+        np.fill_diagonal(r, -0.5 / b * (np.exp(-2j * np.pi * kpt @ R) / nk @ (arg[0] - arg[1])))
+        return r
+
+    L = open(seed + "_r.dat").read().split("\n")
+    n = int(L[2]) * nw * nw
+    last, err, old, new = None, 0.0, [], []
+    for i in range(3, 3 + n):
+        head, zre, zim = L[i].rstrip().rsplit(None, 2)
+        v = [int(x) for x in head.split()[:5]]
+        if v[:3] != last:
+            last = v[:3]
+            w90, fixed = position(M, last), position(np.stack([M[0] * phase, M[1] / phase]), last)
+            if not any(last):
+                fixed += np.diag(z)
+        m, l = v[3] - 1, v[4] - 1
+        r = fixed[m, l]
+        err = max(err, abs(w90[m, l] - complex(float(zre), float(zim))))
+        if m != l:
+            old.append(float(zre) + 1j * float(zim))
+            new.append(r)
+        L[i] = "{}{:12.6f}{:12.6f}".format(head, r.real, r.imag)
+    if err > 1e-4:
+        raise SystemExit("--rmat-2d: {0}.mmn and {0}.chk do not reproduce the z of {0}_r.dat ({1:.1e} A): not of the same "
+                         "run?".format(seed, err))
+    with open(seed + "_r2d.dat", "w") as f:
+        f.write("\n".join(L))
+    old, new = np.array(old), np.array(new)
+    big = abs(new) > 0.02
+    print("wrote {0}_r2d.dat (BSE_CENTER_FILE): z of {0}_r.dat reproduced to {1:.0e} A and corrected; layer at z = {2:.2f} A, "
+          "{3} of the {4} z dipoles above 0.02 A had the wrong sign, largest change {5:.3f} A".format(
+              seed, err, z.mean(), int(((old * new.conj()).real[big] < 0).sum()), int(big.sum()),
+              abs(old - new).max(initial=0)))
+
+
+def unk_functions(seed, lat, centres, tag):
+    """the Wannier functions (function, spin component, x, y, z) on the supercell of the k mesh, normalised, their norms
+    before that and the grid points per cell, from the UNKnnnnn.tag (1, 2, or NC for spinors: up and down records of
+    each band) next to seedname.chk"""
+    nb, excluded, mesh, kpt, bands, V = read_chk(seed + ".chk")
+    nw, nk, ns = len(centres), len(kpt), 2 if tag == "NC" else 1
+    if V[0].shape[1] != nw:
+        raise SystemExit("{0}.chk has {1} functions, {0}.wout {2}".format(seed, V[0].shape[1], nw))
+    jk = np.rint(kpt * mesh).astype(int)
+    if np.abs(kpt * mesh - jk).max() > 1e-4 or len({tuple(j) for j in jk % mesh}) != nk or nk != np.prod(mesh):
+        raise SystemExit("--ff-unk needs a full Gamma-centred k mesh in {}.chk".format(seed))
+    W = None
+    for k in range(nk):
+        path = os.path.join(os.path.dirname(seed), "UNK{:05d}.{}".format(k + 1, tag))
+        if not os.path.exists(path):
+            raise SystemExit("--ff-unk: no {} (VASP: LWRITE_UNK = .TRUE.; pw2wannier90: write_unk = .true.)".format(path))
+        rec = read_records(path)
+        head = next(rec)
+        if len(head) != 20:
+            raise SystemExit("{} is not an unformatted UNK file".format(path))
+        *M, ik, nbu = (int(v) for v in np.frombuffer(head, "<i4"))
+        if ik != k + 1 or nbu not in (nb, nb + len(excluded)):
+            raise SystemExit("{}: k point {} and {} bands, {}.chk has {} and {} (+ {} excluded)".format(
+                path, ik, nbu, seed, k + 1, nb, len(excluded)))
+        # exclude_bands: the file has only the other bands (pw2wannier90) or all of them
+        kept = np.arange(nb) if nbu == nb else np.setdiff1d(np.arange(nbu), excluded)
+        if W is None:
+            M0, ng = M, int(np.prod(M))
+            W = np.empty((nw, ns, *mesh, ng), np.complex64)
+            frac = [np.arange(m) / m for m in M]
+        elif M != M0:
+            raise SystemExit("{}: another real-space grid (reduce_unk or k-dependent?)".format(path))
+        col = {b: i for i, b in enumerate(kept[bands[k]])}
+        acc = np.zeros((nw, ns, ng), complex)
+        for b in range(max(col) + 1):
+            for s in range(ns):
+                d = next(rec)
+                if b in col:
+                    u = np.frombuffer(d, "<c16" if len(d) == 16 * ng else "<c8")
+                    acc[:, s] += V[k][col[b]][:, None] * u
+        x, y, z = (np.exp(2j * np.pi * kpt[k, i] * frac[i]) for i in range(3))
+        W[(slice(None), slice(None), *(jk[k] % mesh))] = acc * (z[:, None, None] * y[:, None] * x).ravel()
+    dV = abs(np.linalg.det(lat)) / ng
+    out, norms = np.empty((nw, ns, *(mesh * M0)), np.complex64), np.zeros(nw)
+    for n in range(nw):
+        # sum over k = Fourier transform to the cells T of the supercell; x runs fastest in the file
+        w = np.fft.ifftn(W[n], axes=(1, 2, 3)).reshape(ns, *mesh, M0[2], M0[1], M0[0])
+        w = w.transpose(0, 1, 6, 2, 5, 3, 4).reshape(out.shape[1:])
+        norms[n] = float(np.sum(np.abs(w) ** 2, dtype=float)) * dV
+        out[n] = w / np.sqrt(norms[n])
+    return out, norms, np.array(M0)
+
+
+WF_MAGIC = b"WTBWF001"
+
+
+def hr_digest(seed):
+    """the wannierization a file of functions belongs to: sha256 of seedname_hr.dat without its first line (the date)"""
+    with open(seed + "_hr.dat", "rb") as f:
+        f.readline()
+        return hashlib.sha256(f.read()).digest()
+
+
+def save_functions(seed, lat, centres, w, norms, M):
+    """seedname_wf.bin: the functions of unk_functions, to compute other form factors without the UNK files.
+    Little-endian stream (Fortran access='stream'): character(8) 'WTBWF001'; integer(4) nw, ns (spin components),
+    mesh(3) (cells of the supercell), M(3) (grid points per cell); character(32) hr_digest; real(8) lat(3,3)
+    (lat(:,i) = a_i, A), tau(3,nw) (A), norms(nw); complex(4) w(M3*mesh3, M2*mesh2, M1*mesh1, ns, nw), the point
+    (i3,i2,i1) at sum_i (i_i - 1)/M_i a_i"""
+    with open(seed + "_wf.bin", "wb") as f:
+        f.write(WF_MAGIC)
+        np.array([*w.shape[:2], *(np.array(w.shape[2:]) // M), *M], "<i4").tofile(f)
+        f.write(hr_digest(seed))
+        for x in (lat, centres, norms):
+            np.asarray(x, "<f8").tofile(f)
+        w.astype("<c8", copy=False).tofile(f)
+        size = f.tell()
+    print("wrote {}_wf.bin ({:.2f} GB: the Wannier functions, for --ff-load)".format(seed, size / 1e9))
+
+
+def load_functions(seed, nw):
+    """(w, norms, M) of save_functions, if the file belongs to this seedname_hr.dat"""
+    path = seed + "_wf.bin"
+    if not os.path.exists(path):
+        raise SystemExit("--ff-load: no {} (write it with --ff-unk --ff-save)".format(path))
+    with open(path, "rb") as f:
+        if f.read(8) != WF_MAGIC:
+            raise SystemExit("{} is not a file of Wannier functions".format(path))
+        n, ns, *v = (int(x) for x in np.fromfile(f, "<i4", 8))
+        mesh, M = np.array(v[:3]), np.array(v[3:])
+        if f.read(32) != hr_digest(seed):
+            raise SystemExit("{} is of another wannierization than {}_hr.dat".format(path, seed))
+        if n != nw:
+            raise SystemExit("{} has {} functions, {}.wout {}".format(path, n, seed, nw))
+        norms = np.fromfile(f, "<f8", 9 + 4 * n)[9 + 3 * n:]
+        w = np.fromfile(f, "<c8")
+    shape = (n, ns, *(mesh * M))
+    if w.size != np.prod(shape):
+        raise SystemExit("{} is incomplete".format(path))
+    return w.reshape(shape), norms, M
+
+
+def ws_weights(lat, centres, R, mesh):
+    """(nR, n, m): 1/(number of equally near images) when function n of cell R is the image nearest to m in the
+    supercell of the k mesh, else 0. The functions of --ff-unk have the period of that supercell: without this a pair
+    wider than half of it would be counted again at R + supercell"""
+    c = np.asarray(centres)
+    shift = np.array(list(np.ndindex(5, 5, 5))) - 2
+    d0 = (np.asarray(R) @ lat)[:, None, None] + c[None, :, None] - c[None, None]
+    images = np.array([np.linalg.norm(d0 + (t * mesh) @ lat, axis=-1) for t in shift])
+    near = images <= images.min(axis=0) + 1e-3
+    return near[62] / near.sum(axis=0)                     # shift[62] = (0, 0, 0)
+
+
+class AddTo:
+    """in place of FFWriter in compute: adds to F (compute sets), for the second spin component"""
+
+    def __init__(self, F):
+        self.F, self.target = self, F
+
+    def __setitem__(self, key, value):
+        self.target[key] += value
+
+
+def compute_spins(writer, grid, spins, R, Qsets, weights=None, nproc=1):
+    """compute summed over the spin components of the functions, times weights (ws_weights); the R are shared among
+    nproc processes, each on its own part of the memory map of the file"""
+    def part(iR):
+        for i in iR:
+            for groups in spins:
+                compute(AddTo(writer.F[:, i:i + 1]), grid, groups, R[i:i + 1], Qsets)
+
+    if nproc == 1 and len(spins) == 1:
+        compute(writer, grid, spins[0], R, Qsets)
+    elif nproc == 1:
+        part(range(len(R)))
+    else:
+        fork = multiprocessing.get_context("fork")
+        jobs = [fork.Process(target=part, args=(range(i, len(R), nproc),)) for i in range(nproc)]
+        for j in jobs:
+            j.start()
+        for j in jobs:
+            j.join()
+        if any(j.exitcode for j in jobs):
+            raise SystemExit("--ff-nproc: a process stopped (memory?); the form-factor file is incomplete")
+    if weights is not None:
+        ix = [g.index[0] for g in spins[0]]
+        for iq in range(len(writer.F)):
+            writer.F[iq][:, ix] *= weights[:, ix].astype(np.float32)
+
+
+def dipole_check(grid, spins, centres, rdat):
+    """max |<m,0|r - tau_m|n,R> - Wannier90's| over the 3 nw largest elements of seedname_r.dat with m != n or R != 0"""
+    nw = len(centres)
+    keys = sorted((k for k in rdat if k[3] != k[4] or any(k[:3])), key=lambda k: -np.linalg.norm(rdat[k]))[:3 * nw]
+    dr = 0.0
+    for k in keys:
+        m, n, R = k[3] - 1, k[4] - 1, np.array(k[:3])
+        r = 0.0
+        for groups in spins:
+            A, B = groups[m], groups[n]
+            lo, shape = _pair_region(grid, A, B, B.centre + R @ grid.lat)
+            rho = np.conj(A.on(lo, shape)[0]) * B.on(lo - R * grid.M, shape)[0]
+            r = r + np.einsum("abc,abcx->x", rho, grid.points(lo, shape) - centres[m]) * grid.dV
+        dr = max(dr, float(np.abs(r - rdat[k]).max()))
+    return len(keys), dr
+
+
+def spin_tag(seed):
+    """the extension of the UNK files of a run: NC (spinors), 2 (spin = down in the .win) or 1"""
+    if model_type(seed)[0] == "SOC":
+        return "NC"
+    if os.path.exists(seed + ".win"):
+        txt = "\n".join(l.split("!")[0].split("#")[0] for l in open(seed + ".win"))
+        m = re.search(r"^\s*spin\s*[=:]?\s*(\S+)", txt, re.I | re.M)
+        if m and "down" in m.group(1).lower():
+            return "2"
+    return "1"
 
 
 def pair_dipole(grid, A, B, R):
@@ -728,6 +1051,9 @@ def main():
     ap.add_argument("-o", "--output", metavar="PREFIX", default=None,
                     help="--down: prefix of the SP files [the common part of the two seednames]")
     ap.add_argument("--efermi", type=float, default=0.0, help="Fermi level in eV written in the header of the file [0.0]")
+    ap.add_argument("--rmat-2d", action="store_true",
+                    help="layer with one k point along a3 (z): also write seedname_r2d.dat, seedname_r.dat with the z "
+                         "dipoles corrected (sign and centres) from seedname.mmn and seedname.chk; not with --down")
     ap.add_argument("--formfactor", action="store_true",
                     help="also write seedname_ff.bin (PREFIX-SP_ff.bin with --down), the form factors of the Wannier "
                          "functions, from their plots (seedname_00001.xsf, ...) and seedname_r.dat")
@@ -735,6 +1061,16 @@ def main():
                     help="--formfactor: the k-point mesh of the BSE (required)")
     ap.add_argument("--ff-ecut", type=float, default=100.0, help="--formfactor: exchange term up to hbar^2 G^2/2m <= this, eV [100]")
     ap.add_argument("--ff-radius", type=float, default=5.0, help="--formfactor: each Wannier function is cut at this many sqrt(spread) from its centre [5.0]")
+    ap.add_argument("--ff-unk", action="store_true",
+                    help="--formfactor: build the Wannier functions from the UNK files and seedname.chk instead of the "
+                         "plots; needed for spinor models")
+    ap.add_argument("--ff-save", action="store_true",
+                    help="--ff-unk: also write the functions to seedname_wf.bin, for --ff-load")
+    ap.add_argument("--ff-load", action="store_true",
+                    help="--formfactor: take the functions from seedname_wf.bin instead of the UNK files (any --mesh, "
+                         "--ff-ecut and --ff-radius)")
+    ap.add_argument("--ff-nproc", type=int, default=1, metavar="N",
+                    help="--formfactor: share the lattice vectors among N processes (with OMP_NUM_THREADS=1) [1]")
     ap.add_argument("--yes", action="store_true", help="--formfactor: write the file even when it exceeds 1 GB")
     ap.add_argument("--ff-only", action="store_true",
         help="write only the form factor file (implies --formfactor, needs --mesh): the other "
@@ -746,6 +1082,10 @@ def main():
     if not a.ff_img_tol >= 0.0:
         ap.error("--ff-img-tol must be >= 0")
     globals()["TOL_IMG"] = a.ff_img_tol
+    if a.ff_nproc < 1:
+        ap.error("--ff-nproc must be >= 1")
+    if a.ff_save and not a.ff_unk or a.ff_unk and a.ff_load:
+        ap.error("--ff-save goes with --ff-unk, --ff-load without it")
     if a.ff_only:
         a.formfactor = True
     if a.formfactor and a.mesh is None:
@@ -753,15 +1093,28 @@ def main():
     if a.down is not None:
         if a.type == "SOC":
             ap.error("--down builds an SP model; --type SOC does not apply")
+        if a.rmat_2d:
+            ap.error("--rmat-2d does not go with --down")
         return main_sp(a)
     seed = a.seedname
     lat, centres, spreads, nk = read_wout(seed + ".wout")
     nw, Rhr = read_hr(seed + "_hr.dat")
     if nw != len(centres):
         raise SystemExit("{}.wout has {} functions, {}_hr.dat {}".format(seed, len(centres), seed, nw))
+    rfile = seed + "_r.dat"
+    if a.rmat_2d:
+        rmat_2d(seed, lat, centres)
+        rfile = seed + "_r2d.dat"
     if a.formfactor:
+        if model_type(seed)[0] == "SOC" and not (a.ff_unk or a.ff_load):
+            raise SystemExit("{} is a spinor model: its form factors need --ff-unk (UNKnnnnn.NC and {}.chk)".format(seed, seed))
         radius = a.ff_radius * np.sqrt(spreads)
         R = lattice_vectors(lat, centres, radius, periodic=[bool(np.any(Rhr[:, i])) for i in range(3)])
+        weights = None
+        if a.ff_unk or a.ff_load:
+            weights = ws_weights(lat, centres, R, nk)
+            keep = weights.any(axis=(1, 2))
+            R, weights = R[keep], weights[keep]
         Qd, Qe = direct_q(lat, a.mesh), exchange_g(lat, a.ff_ecut)
         ffname = seed + "_ff.bin"
         confirm_size(ffname, nw, len(R), len(Qd) + len(Qe), a.yes, len(Qd), len(Qe))
@@ -777,8 +1130,8 @@ def main():
         else:
             kind, why = a.type, "--type"
         write_params("{}-{}.dat".format(seed, kind), lat, a.efermi, seed + "_hr.dat", kind)
-        print("wrote {0}-{1}.dat (type {1}, from {2}; DFT= \"W\", PARAMS_FILE); BSE_CENTER_FILE: {0}_r.dat".format(
-            seed, kind, why))
+        print("wrote {0}-{1}.dat (type {1}, from {2}; DFT= \"W\", PARAMS_FILE); BSE_CENTER_FILE: {3}".format(
+            seed, kind, why, rfile))
         bs = "basis_set-" + kind
         if not os.path.exists(seed + ".nnkp"):
             print("{} not written: no {}.nnkp (wannier90 -pp)".format(bs, seed))
@@ -797,10 +1150,10 @@ def main():
     if not a.formfactor:
         return 0
 
-    ch = channel_functions(seed, lat, centres, radius, nk)
+    ch = channel_functions(seed, lat, centres, radius, nk, unk=a.ff_unk, save=a.ff_save, load=a.ff_load, rfile=rfile)
     wr = FFWriter(ffname, lat, centres, R, np.vstack([Qd, Qe]), len(Qd), a.mesh, a.ff_ecut)
     grid = ch["grid"]
-    compute(wr, grid, ch["groups"], R, [(Qd, 0), (Qe, len(Qd))])
+    compute_spins(wr, grid, ch["spins"], R, [(Qd, 0), (Qe, len(Qd))], weights, a.ff_nproc)
     wr.close()
     dS = ff_overlap_check(ffname, Qd, R, [(0, nw)])
     print("form factors: {} written (BSE_FF_FILE; grid {}x{}x{} per cell)".format(ffname, *grid.M))
@@ -809,29 +1162,56 @@ def main():
     return 0
 
 
-def channel_functions(seed, lat, centres, radius, nk, offset=0):
+def channel_functions(seed, lat, centres, radius, nk, offset=0, unk=False, save=False, load=False, rfile=None):
     """the plotted functions of one Wannier90 run as window groups (indices
-    from offset), normalised and with their phases fixed by seedname_r.dat"""
-    if not os.path.exists(seed + "_r.dat"):
+    from offset), normalised and with their phases fixed by seedname_r.dat; "spins": [groups of each spin component]"""
+    rfile = rfile or seed + "_r.dat"
+    if unk or load:
+        w, norms, M = load_functions(seed, len(centres)) if load else unk_functions(seed, lat, centres, spin_tag(seed))
+        if save:
+            save_functions(seed, lat, centres, w, norms, M)
+        grid = Grid(lat, M)
+        spins = [[Group([n], centres[n], radius[n], np.zeros(3, int), w[n, i][None], [True] * 3) for n in range(len(w))]
+                 for i in range(w.shape[1])]
+        kept = np.sum([kept_norms(grid, groups) for groups in spins], axis=0)
+        check = dipole_check(grid, spins, centres, read_rdat(rfile)) if os.path.exists(rfile) else None
+        for g in (g for groups in spins for g in groups):
+            g.index = [i + offset for i in g.index]
+        return {"spins": spins, "grid": grid, "norms": norms, "kept": kept, "unk": check,
+                "from": seed + "_wf.bin" if load else "the UNK files and {}.chk".format(seed)}
+    if not os.path.exists(rfile):
         raise SystemExit("--formfactor needs {}_r.dat (write_rmn = .true.) for the phases".format(seed))
     groups, grid, norms = plotted_groups(seed, lat, centres, radius, nk)
-    rdat = read_rdat(seed + "_r.dat")
+    rdat = read_rdat(rfile)
     ph, checks = fix_phases(grid, groups, rdat)
-    kept = []
-    for g in groups:                     # the norm within the radius
-        lo, shape = grid.box(g.centre, g.radius, maxwidth=g.period)
-        pts = grid.points(lo, shape) - g.centre
-        w = g.on(lo, shape)[0]
-        kept.append(float(np.sum(np.abs(w) ** 2 * (np.sum(pts * pts, axis=-1) <= g.radius ** 2))) * grid.dV)
+    kept = kept_norms(grid, groups)
     dr = max(float(np.abs(pair_dipole(grid, groups[k[3] - 1], groups[k[4] - 1], np.array(k[:3]))
                           - rdat[k]).max()) for k, _ in checks) if checks else 0.0
     for g in groups:
         g.index = [i + offset for i in g.index]
-    return {"groups": groups, "grid": grid, "norms": norms, "ph": ph, "checks": checks, "kept": kept, "dr": dr}
+    return {"spins": [groups], "grid": grid, "norms": norms, "ph": ph, "checks": checks, "kept": kept, "dr": dr}
+
+
+def kept_norms(grid, groups):
+    """the norm of each function within its radius"""
+    kept = []
+    for g in groups:
+        lo, shape = grid.box(g.centre, g.radius, maxwidth=g.period)
+        pts = grid.points(lo, shape) - g.centre
+        w = g.on(lo, shape)[0]
+        kept.append(float(np.sum(np.abs(w) ** 2 * (np.sum(pts * pts, axis=-1) <= g.radius ** 2))) * grid.dV)
+    return kept
 
 
 def report_channel(seed, ch):
     """what channel_functions found, printed"""
+    if "unk" in ch:
+        print("  {}: functions from {}, {} spin component(s); norms before normalising {:.4f}-{:.4f}; "
+              "norm within the radii {:.5f}-{:.5f}".format(seed, ch["from"], len(ch["spins"]), ch["norms"].min(),
+                                                           ch["norms"].max(), min(ch["kept"]), max(ch["kept"])))
+        if ch["unk"]:
+            print("  {}: max |r_mn(R) - Wannier90's| on its {} largest elements: {:.1e} A".format(seed, *ch["unk"]))
+        return
     print("  {}: plots normalised by {:.4g}-{:.4g}; norm within the radii {:.5f}-{:.5f}".format(
         seed, 1 / np.sqrt(ch["norms"].max()), 1 / np.sqrt(ch["norms"].min()), min(ch["kept"]), max(ch["kept"])))
     print("  {}: phases of the plots: {}; max |r_mn(R) - Wannier90's| on the {} pairs that fixed them: "

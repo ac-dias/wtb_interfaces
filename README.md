@@ -84,7 +84,7 @@ an orthogonal `DFT= W` model ([below](#löwdin-orthogonalization--lowdin2wtbpy))
 ¹ with the FHI-aims patch of this repository (`patches/fhi-aims`), `--realspace` route. ² post-SCF, spin-orbit part of the effective
 core potentials, `crystal2wtb-soc.py` (proof of concept). ³ on-site SOC of DFTB+ from the `SpinOrbit` block.
 ⁴ exact with the basis functions of the Slater-Koster set; an approximate position matrix without them.
-⁵ real Wannier functions (no spinors).
+⁵ from the plots, real functions (NP, SP); spinors too with `--ff-unk` (`UNK` files and `seedname.chk`).
 
 ## Interfaces in detail
 
@@ -276,14 +276,18 @@ orbitals, so the position matrix and the form factors use the fits of the run's 
 
 - Adds the WanTiBEXOS header to `seedname_hr.dat` (`DFT= W`) and writes the basis file from the projections;
   spinor models (`spinors = true`) are written as `SOC`. Wannier90's `seedname_r.dat` is the position matrix.
+- **Layers (`--rmat-2d`):** with one k point along z, Wannier90 writes the z dipoles with the wrong sign when the layer is
+  at the middle of the cell; `--rmat-2d` writes `seedname_r2d.dat`, corrected from `seedname.mmn` and `seedname.chk`.
 - **Spin polarized (`--down`):** Wannier90 treats the two spin channels in two runs (`spin_component = 'up'`/`'down'`
   in pw2wannier90); `wannier2wtb.py seed_up --down seed_dn` writes one `SP` file with the two `hr.dat` (the layout
   `wtb.x` reads for `DFT= W`), `basis_set-SP`, the block-diagonal position matrix and, with `--formfactor`,
   `PREFIX-SP_ff.bin` (each channel's form factors on its own spin block; the `.win` of the down run needs
   `spin = down` so that Wannier90 plots it from `UNKnnnnn.2`). Use the same projections and `num_wann` in both runs
   (the interface warns otherwise). Step by step: the Wannier90 page of the documentation.
-- **Limitations:** `use_ws_distance` corrections are not applied; the form factors need the plotted (real) Wannier
-  functions (NP and SP models, not spinors).
+- **Form factors:** from the plotted (real) Wannier functions, or, with `--ff-unk`, from the `UNK` files and `seedname.chk`
+  (VASP, pw2wannier90), spinors too. `--ff-save` keeps the functions in `seedname_wf.bin`, and `--ff-load` computes the
+  form factors of any other BSE mesh from it, without the `UNK` files. `--ff-unk` is still being validated on real data (spinors: synthetic tests only).
+- **Limitations:** `use_ws_distance` corrections are not applied; the `UNK` files of VASP lack the PAW augmentation.
 
 ### phonopy — `phonopy2wtb.py`
 

@@ -6,10 +6,15 @@
 | `--down` | `SEEDNAME_DN` | spin-polarized model: the seedname of the spin-down run (seedname is then the spin-up run); writes PREFIX-SP.dat with the two hr.dat, basis_set-SP and, with both _r.dat, PREFIX-SP_r.dat |
 | `-o, --output` | `PREFIX` | `--down`: prefix of the SP files [the common part of the two seednames] |
 | `--efermi` | `EFERMI` | Fermi level in eV written in the header of the file [0.0] |
+| `--rmat-2d` | — | layer with one k point along a3 (z): also write seedname_r2d.dat, seedname_r.dat with the z dipoles corrected (sign and centres) from seedname.mmn and seedname.chk; not with `--down` |
 | `--formfactor` | — | also write seedname_ff.bin (PREFIX-SP_ff.bin with `--down`), the form factors of the Wannier functions, from their plots (seedname_00001.xsf, ...) and seedname_r.dat |
 | `--mesh` | `NGX NGY NGZ` | `--formfactor`: the k-point mesh of the BSE (required) |
 | `--ff-ecut` | `FF_ECUT` | `--formfactor`: exchange term up to hbar^2 G^2/2m &lt;= this, eV [100] |
 | `--ff-radius` | `FF_RADIUS` | `--formfactor`: each Wannier function is cut at this many sqrt(spread) from its centre [5.0] |
+| `--ff-unk` | — | `--formfactor`: build the Wannier functions from the UNK files and seedname.chk instead of the plots; needed for spinor models |
+| `--ff-save` | — | `--ff-unk`: also write the functions to seedname_wf.bin, for `--ff-load` |
+| `--ff-load` | — | `--formfactor`: take the functions from seedname_wf.bin instead of the UNK files (any `--mesh`, `--ff-ecut` and `--ff-radius`) |
+| `--ff-nproc` | `N` | `--formfactor`: share the lattice vectors among N processes (with OMP_NUM_THREADS=1) [1] |
 | `--yes` | — | `--formfactor`: write the file even when it exceeds 1 GB |
 | `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |
 | `--ff-img-tol` | `FF_IMG_TOL` | `--formfactor`: relative tolerance on \|q\|^2 to treat periodic images of q as equivalent (they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file |

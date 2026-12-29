@@ -1032,7 +1032,7 @@ $H_{\uparrow\uparrow}=\frac{\xi}{2}L_z$ with $\xi=1.71$~eV and spin $\uparrow$ a
 Wannier90 writes the Hamiltonian of the Wannier functions, \file{seedname\_hr.dat}, in an orthogonal basis.
 \file{wannier2wtb.py} adds the WanTiBEXOS header (\code{DFT= W}) and writes \file{basis\_set-<TYPE>} from the
 projections and centres of \file{seedname.wout}; \file{seedname\_r.dat} (\code{write\_rmn = .true.}) is
-Wannier90's own position matrix, used as it is.
+Wannier90's own position matrix, used as it is. For a layer (one k point along $z$) use \code{-{}-rmat-2d}, below.
 
 \textbf{Peculiarities.}
 \begin{itemize}
@@ -1055,7 +1055,80 @@ Wannier90's own position matrix, used as it is.
   \item The \code{use\_ws\_distance} corrections are not applied.
   \item \code{-{}-formfactor} integrates the Wannier functions plotted by Wannier90 (\code{wannier\_plot},
         \code{xcrysden}, \code{wannier\_plot\_mode = crystal}, a supercell that holds every function); real
-        Wannier functions only (NP and SP models).
+        Wannier functions only (NP and SP models). With \code{-{}-ff-unk} it builds them from the \file{UNK} files
+        and \file{seedname.chk} instead: spinor (\code{SOC}) models too, see below.
+\end{itemize}
+
+\paragraph{Form factors without plots: \code{-{}-ff-unk}.}
+The plots of Wannier90 keep one real function per orbital, which is not enough for spinors. With \code{-{}-ff-unk} the
+interface builds the Wannier functions itself, complex and with their spin components $s$,
+\begin{equation}
+  w_{ns}(\mathbf r)=\frac1{N_k}\sum_{\mathbf k}\sum_m\left[U^{\mathrm{opt}}(\mathbf k)\,U(\mathbf k)\right]_{mn}
+  e^{i\mathbf k\cdot\mathbf r}\,u_{m\mathbf k s}(\mathbf r),\qquad
+  F_{mn}(\bR;\mathbf Q)=\sum_s\int w_{ms}^*(\mathbf r)\,e^{i\mathbf Q\cdot\mathbf r}\,w_{ns}(\mathbf r-\bR)\,d^3r,
+\end{equation}
+from the periodic parts $u$ in the files \file{UNKnnnnn.1} (\file{.2} with \code{spin = down}, \file{.NC} for
+spinors; unformatted) and the rotations in \file{seedname.chk}. The \file{UNK} files come from VASP
+(\code{LWRITE\_UNK = .TRUE.} with \code{LWANNIER90 = .TRUE.}) or pw2wannier90 (\code{write\_unk = .true.},
+\code{reduce\_unk = .false.}), and the \file{.chk}, \file{.wout}, \file{\_hr.dat} and \file{\_r.dat} from the
+Wannier90 run on the \file{.mmn}, \file{.amn} and \file{.eig} \emph{of that same run}. No plots are needed and there are
+no phases to recover; \file{seedname\_r.dat}, if present, is only compared with the dipoles of the functions.
+\begin{verbatim}
+wannier2wtb.py wannier90 --efermi EF --formfactor --mesh 36 36 1 --ff-unk --ff-save
+\end{verbatim}
+
+\textit{Other k meshes.} The form factors depend on the k mesh of the BSE, the Wannier functions do not.
+\code{-{}-ff-save} writes them to \file{seedname\_wf.bin}, a few GB where the \file{UNK} files take tens of GB, and
+\code{-{}-ff-load} computes the form factors of any other \code{-{}-mesh} (or \code{-{}-ff-ecut},
+\code{-{}-ff-radius}) from that file, without the \file{UNK} files:
+\begin{verbatim}
+wannier2wtb.py wannier90 --formfactor --ff-only --mesh 48 48 1 --ff-load
+\end{verbatim}
+A mesh that divides the one of a \file{\_ff.bin} needs no new file. \file{seedname\_wf.bin} belongs to one
+wannierization: it carries a checksum of \file{seedname\_hr.dat}, and \code{-{}-ff-load} stops if they do not match. A new
+wannierization (other windows, projections) needs the \file{UNK} files again. Layout (little-endian, Fortran
+\code{access='stream'}): \code{character(8)} \code{'WTBWF001'}; \code{integer(4)} nw, ns (spin components), mesh(3)
+(cells of the supercell), M(3) (grid points per cell); \code{character(32)} checksum; \code{real(8)} lat(3,3)
+(lat(:,i) $=\mathbf a_i$, \AA), tau(3,nw) (centres, \AA), norms(nw); \code{complex(4)}
+w(M3$\cdot$mesh3, M2$\cdot$mesh2, M1$\cdot$mesh1, ns, nw), normalised.
+
+\textit{Notes.} \code{-{}-ff-nproc N} shares the $\bR$ vectors among N processes (set \code{OMP\_NUM\_THREADS=1}); the file is
+the same, byte for byte. The k mesh of the wannierization must be complete and $\Gamma$-centred; \code{exclude\_bands} is
+supported. The functions have the period of the supercell of that mesh, so each pair of functions is taken at its nearest
+image only (shared between equally near ones); the plots route does not do this, and with functions wide for the
+supercell and \code{wannier\_plot\_supercell} equal to the k mesh it counts some tails twice. The \file{UNK} files of VASP
+hold the pseudo wave functions, without the PAW augmentation: the functions are normalised, but the printed
+\code{max |F(R;0) - delta|} and the difference of the dipoles from \file{seedname\_r.dat} show what is missing; expect
+more for localized d and f states.
+
+\paragraph{Position matrix of a layer: \code{-{}-rmat-2d}.}\label{sec:rmat2d}
+Wannier90 obtains $\br$ from the overlaps between neighbouring k points. A layer has a single k point along $z$, so the
+neighbour is the point itself displaced by $b=2\pi/c$, and the $z$ between two different functions is written as
+\[ z^{\rm W90}_{mn}(\bR)=\frac1b\,\langle m\mathbf 0|\sin(bz)|n\bR\rangle\simeq\cos(bz_0)\,z_{mn}(\bR), \]
+with $z_0$ the height of the layer in the cell. For a layer at the middle of the cell ($z_0=c/2$) \textbf{every $z$ dipole
+between different functions has the wrong sign}; at $z_0=c/4$ they vanish. The centres may also fall in different periodic
+images (some at $z$, others at $z-c$): \file{wtb.x} then warns that they span more than half of the cell. Both spoil the
+out-of-plane response ($zz$, $xz$, $yz$); $x$ and $y$ are not affected.
+\begin{verbatim}
+wannier2wtb.py wannier90 --efermi EF --rmat-2d
+\end{verbatim}
+writes \file{seedname\_r2d.dat}, in the layout of \file{seedname\_r.dat}, to be used in its place
+(\code{BSE\_CENTER\_FILE= "wannier90\_r2d.dat"}). It repeats the calculation of Wannier90 from the overlaps, with the origin
+of each pair at the midpoint of its two centres,
+\[ z_{mn}(\bR)=\frac{i}{2b}\left[e^{ib\bar z}\langle m\mathbf 0|e^{-ibz}|n\bR\rangle
+   -e^{-ib\bar z}\langle m\mathbf 0|e^{ibz}|n\bR\rangle\right],\qquad \bar z=\tfrac12(z_m+z_n), \]
+which is allowed because the functions are orthogonal, and with all the centres in one contiguous layer. $x$ and $y$ are
+copied. What remains is the finite difference in $b$, of relative order $(b\,\Delta z)^2/6$, with $\Delta z$ the extent of
+the functions around $\bar z$: it decreases with the vacuum.
+\begin{itemize}
+  \item Files: \file{seedname.mmn}, \file{seedname.chk}, \file{seedname.wout} and \file{seedname\_r.dat} of the same run (no
+        \file{UNK} files, no new run). The interface first reproduces the $z$ of \file{seedname\_r.dat} with Wannier90's own
+        formula, and stops if it differs by more than $10^{-4}$ \AA.
+  \item Conditions: $\mathbf a_3$ along $z$, one k point along it; NP and SOC models. Not with \code{-{}-down}.
+  \item With \code{-{}-formfactor} the corrected dipoles are also the ones compared with the functions, and the ones that fix
+        the phases of the plots.
+  \item The original \file{seedname\_r.dat} is not changed. A layer placed at $z=0$ before the DFT run does not have the
+        problem.
 \end{itemize}
 
 \paragraph{Spin-polarized models, step by step.}
@@ -1130,6 +1203,15 @@ BSE_FF_FILE= "fe-SP_ff.bin"      ! with --formfactor
 \textbf{Validation.} GaAs (spinless and spinor); SP: synthetic two-run model (different number of functions and
 $\bR$ vectors per channel), bands of \code{wtb.x} equal to the two channels together; SP form factors: synthetic
 plotted functions, the two spin blocks of \file{PREFIX-SP\_ff.bin} equal to the NP files of each run.
+\code{-{}-ff-unk}: synthetic Bloch states of Gaussian functions with random rotations at each k, spinless and spinor,
+against the analytic form factors ($10^{-7}$); \code{-{}-ff-load} gives the same file as \code{-{}-ff-unk}, byte for
+byte. On real data (a 2D material, VASP, 16 functions) the dipoles of the functions agree with
+\file{seedname\_r2d.dat} to 0.013 \AA, the largest overlap left by the missing PAW part is 0.055, and \file{wtb.x} reads the
+file. \textbf{Still being validated:} the comparison with the plots route on real data, and spinors on real data (so far
+synthetic only). \code{-{}-rmat-2d}: synthetic layer with exact dipoles at four heights in the cell (error 0.003 \AA, against
+up to 0.8 \AA{} in the dipoles of Wannier90, or a whole cell in the centres); a real 2D material (VASP, layer at the middle
+of a 25 \AA{} cell): $z$ of Wannier90 reproduced to $7\times10^{-7}$ \AA, the 756 dipoles above 0.02 \AA{} all with the
+wrong sign, and in the BSE of \file{wtb.x} $xx$ and $yy$ unchanged while the $zz$ oscillator strength falls by a factor of 265.
 
 \options{wannier2wtb}
 
@@ -1419,7 +1501,8 @@ from the code's $S$.
     orbitals.
   \item[Analytic] (PySCF, CRYSTAL, Turbomole): the integrals \code{int1e\_r} of the Gaussian basis between the cell and
     the cell shifted by $\bR$ (CRYSTAL: the basis of the \file{.d12} built with PySCF; Turbomole: the basis of \file{control}).
-  \item[Wannier90]: \file{seedname\_r.dat} written by Wannier90 itself (\code{write\_rmn}).
+  \item[Wannier90]: \file{seedname\_r.dat} written by Wannier90 itself (\code{write\_rmn}); for a layer,
+    \file{seedname\_r2d.dat} of \code{wannier2wtb.py -{}-rmat-2d}, with the $z$ dipoles corrected.
   \item[Orbital centres] (PAOFLOW): the centres of the orbitals on the diagonal of $\bR=0$ (the L\"owdin orbitals are
     orthonormal; no inter-orbital dipoles).
   \item[Mulliken approximation] (DFTB+ \code{-{}-rmatrix mulliken}): $\mathbf X_{ij}(\bR)\approx\frac12(\boldsymbol\tau_i

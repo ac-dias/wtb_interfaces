@@ -5,10 +5,15 @@
 \texttt{-{}-down} & \texttt{SEEDNAME\_DN} & spin-polarized model: the seedname of the spin-down run (seedname is then the spin-up run); writes PREFIX-SP.dat with the two hr.dat, basis\_set-SP and, with both \_r.dat, PREFIX-SP\_r.dat \\
 \texttt{-o,\allowbreak{} -{}-output} & \texttt{PREFIX} & -{}-down: prefix of the SP files [the common part of the two seednames] \\
 \texttt{-{}-efermi} & \texttt{EFERMI} & Fermi level in eV written in the header of the file [0.0] \\
+\texttt{-{}-rmat-2d} & --- & layer with one k point along a3 (z): also write seedname\_r2d.dat, seedname\_r.dat with the z dipoles corrected (sign and centres) from seedname.mmn and seedname.chk; not with -{}-down \\
 \texttt{-{}-formfactor} & --- & also write seedname\_ff.bin (PREFIX-SP\_ff.bin with -{}-down), the form factors of the Wannier functions, from their plots (seedname\_00001.xsf, ...) and seedname\_r.dat \\
 \texttt{-{}-mesh} & \texttt{NGX NGY NGZ} & -{}-formfactor: the k-point mesh of the BSE (required) \\
 \texttt{-{}-ff-ecut} & \texttt{FF\_ECUT} & -{}-formfactor: exchange term up to hbar\textasciicircum{}2 G\textasciicircum{}2/2m \textless{}= this, eV [100] \\
 \texttt{-{}-ff-radius} & \texttt{FF\_RADIUS} & -{}-formfactor: each Wannier function is cut at this many sqrt(spread) from its centre [5.0] \\
+\texttt{-{}-ff-unk} & --- & -{}-formfactor: build the Wannier functions from the UNK files and seedname.chk instead of the plots; needed for spinor models \\
+\texttt{-{}-ff-save} & --- & -{}-ff-unk: also write the functions to seedname\_wf.bin, for -{}-ff-load \\
+\texttt{-{}-ff-load} & --- & -{}-formfactor: take the functions from seedname\_wf.bin instead of the UNK files (any -{}-mesh, -{}-ff-ecut and -{}-ff-radius) \\
+\texttt{-{}-ff-nproc} & \texttt{N} & -{}-formfactor: share the lattice vectors among N processes (with OMP\_NUM\_THREADS=1) [1] \\
 \texttt{-{}-yes} & --- & -{}-formfactor: write the file even when it exceeds 1 GB \\
 \texttt{-{}-ff-only} & --- & write only the form factor file (implies -{}-formfactor, needs -{}-mesh): the other files in the output folder are not touched \\
 \texttt{-{}-ff-img-tol} & \texttt{FF\_IMG\_TOL} & -{}-formfactor: relative tolerance on \textbar{}q\textbar{}\textasciicircum{}2 to treat periodic images of q as equivalent (they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file \\

@@ -354,7 +354,16 @@ def run_wannier():
     cmd = f"{PYTHON} {script_path} {q(seed)} --efermi {ef}"
     if sp:
         cmd += f" --down {q(down)}"
-    cmd += formfactor_options([("Radius / sqrt(spread) of each function (--ff-radius)", "--ff-radius", "5.0")])
+    elif yes_no("Layer with one k point along z: correct the z of seedname_r.dat (--rmat-2d; needs seedname.mmn, .chk)?"):
+        cmd += " --rmat-2d"
+    ff = formfactor_options([("Radius / sqrt(spread) of each function (--ff-radius)", "--ff-radius", "5.0")])
+    if ff:
+        ff += menu_choice("Wannier functions from",
+                          [("the plots, seedname_00001.xsf, ... (no spinors)", ""),
+                           ("the UNK files and seedname.chk (--ff-unk; spinors too)", " --ff-unk"),
+                           ("the same, saved to seedname_wf.bin for other meshes (--ff-save)", " --ff-unk --ff-save"),
+                           ("seedname_wf.bin of an earlier run (--ff-load)", " --ff-load")], 1)
+    cmd += ff
 
     execute_cmd(cmd)
 
