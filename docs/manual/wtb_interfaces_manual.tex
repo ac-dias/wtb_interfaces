@@ -1099,7 +1099,8 @@ image only (shared between equally near ones); the plots route does not do this,
 supercell and \code{wannier\_plot\_supercell} equal to the k mesh it counts some tails twice. The \file{UNK} files of VASP
 hold the pseudo wave functions, without the PAW augmentation: the functions are normalised, but the printed
 \code{max |F(R;0) - delta|} and the difference of the dipoles from \file{seedname\_r.dat} show what is missing; expect
-more for localized d and f states.
+more for localized d and f states (Ni d in NiO$_2$: the pseudo functions have only 30\% of the norm, and overlaps up to 0.10
+remain), whose form factors are then approximate.
 
 \paragraph{Position matrix of a layer: \code{-{}-rmat-2d}.}\label{sec:rmat2d}
 Wannier90 obtains $\br$ from the overlaps between neighbouring k points. A layer has a single k point along $z$, so the
@@ -1205,10 +1206,10 @@ $\bR$ vectors per channel), bands of \code{wtb.x} equal to the two channels toge
 plotted functions, the two spin blocks of \file{PREFIX-SP\_ff.bin} equal to the NP files of each run.
 \code{-{}-ff-unk}: synthetic Bloch states of Gaussian functions with random rotations at each k, spinless and spinor,
 against the analytic form factors ($10^{-7}$); \code{-{}-ff-load} gives the same file as \code{-{}-ff-unk}, byte for
-byte. On real data (a 2D material, VASP, 16 functions) the dipoles of the functions agree with
-\file{seedname\_r2d.dat} to 0.013 \AA, the largest overlap left by the missing PAW part is 0.055, and \file{wtb.x} reads the
-file. \textbf{Still being validated:} the comparison with the plots route on real data, and spinors on real data (so far
-synthetic only). \code{-{}-rmat-2d}: synthetic layer with exact dipoles at four heights in the cell (error 0.003 \AA, against
+byte. On real data (BN monolayer, VASP, 8 functions, $18\times18$ k points): equal to the plots route to $5\times10^{-5}$;
+dipoles of the functions equal to \file{seedname\_r2d.dat} to 0.016 \AA; largest overlap left by the missing PAW part 0.058; in
+the BSE of \file{wtb.x} ($55\times55$) the two states of the degenerate first exciton are 0.02 meV apart, against 1.4 meV
+without form factors. \textbf{Still being validated:} spinors on real data (so far synthetic only). \code{-{}-rmat-2d}: synthetic layer with exact dipoles at four heights in the cell (error 0.003 \AA, against
 up to 0.8 \AA{} in the dipoles of Wannier90, or a whole cell in the centres); a real 2D material (VASP, layer at the middle
 of a 25 \AA{} cell): $z$ of Wannier90 reproduced to $7\times10^{-7}$ \AA, the 756 dipoles above 0.02 \AA{} all with the
 wrong sign, and in the BSE of \file{wtb.x} $xx$ and $yy$ unchanged while the $zz$ oscillator strength falls by a factor of 265.

@@ -286,7 +286,7 @@ orbitals, so the position matrix and the form factors use the fits of the run's 
   (the interface warns otherwise). Step by step: the Wannier90 page of the documentation.
 - **Form factors:** from the plotted (real) Wannier functions, or, with `--ff-unk`, from the `UNK` files and `seedname.chk`
   (VASP, pw2wannier90), spinors too. `--ff-save` keeps the functions in `seedname_wf.bin`, and `--ff-load` computes the
-  form factors of any other BSE mesh from it, without the `UNK` files. `--ff-unk` is still being validated on real data (spinors: synthetic tests only).
+  form factors of any other BSE mesh from it, without the `UNK` files. Validated on BN (VASP); spinors on synthetic data only.
 - **Limitations:** `use_ws_distance` corrections are not applied; the `UNK` files of VASP lack the PAW augmentation.
 
 ### phonopy — `phonopy2wtb.py`
