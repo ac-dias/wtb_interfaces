@@ -437,7 +437,7 @@ def exchange_g(lat, ecut):
     n = [int(np.ceil(gmax / np.linalg.norm(b))) + 1 for b in B]
     h = np.array(np.meshgrid(*[np.arange(-m, m + 1) for m in n], indexing="ij")).reshape(3, -1).T
     g2 = np.sum((h @ B) ** 2, axis=1)
-    keep = (g2 > 1e-12) & (HB2M2 * g2 <= ecut * (1 + 1e-12))
+    keep = (g2 > 1e-12) & (HB2M2 * g2 <= ecut * (1 + 1e-5))   # as in wtb.x: whole stars of G in a rounded lattice
     h, g2 = h[keep], g2[keep]
     return h[np.lexsort((h[:, 2], h[:, 1], h[:, 0], np.round(g2, 9)))].astype(float)
 
