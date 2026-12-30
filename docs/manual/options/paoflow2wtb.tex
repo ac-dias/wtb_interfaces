@@ -20,4 +20,6 @@
 \texttt{-{}-no-tr-sym} & --- & spin-orbit runs: keep PAOFLOW's H(R) as it is, without imposing time reversal (by default H -\textgreater{} (H + T H T\textasciicircum{}-1)/2 for a non-magnetic run: PAOFLOW's projected model breaks the Kramers degeneracy by some meV) \\
 \texttt{-{}-ff-only} & --- & write only the form factor file (implies -{}-formfactor, needs -{}-mesh): the other files in the output folder are not touched \\
 \texttt{-{}-ff-img-tol} & \texttt{FF\_IMG\_TOL} & -{}-formfactor: relative tolerance on \textbar{}q\textbar{}\textasciicircum{}2 to treat periodic images of q as equivalent (they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file \\
+\texttt{-{}-orbitals} & --- & also write \textless{}seedname\textgreater{}\_wf.bin, the orbitals of the model on the grid of the pw.x cutoff over the supercell of the k mesh, to plot excitons in real space (plot\_exciton.py real -{}-orbitals) \\
+\texttt{-{}-orbitals-only} & --- & write only the file of -{}-orbitals: the other files in the output folder are not touched \\
 \end{optiontable}

@@ -83,11 +83,13 @@ def yes_no(title, default_yes=False):
     opts = [("No", False), ("Yes", True)]
     return menu_choice(title, opts, 2 if default_yes else 1)
 
-def formfactor_options(extra):
-    """The --formfactor options shared by siesta2wtb, wannier2wtb, paoflow2wtb, yaehmop2wtb, openmx2wtb, cp2k2wtb, abacus2wtb, pyscf2wtb, gaussian2wtb, aims2wtb, crystal2wtb, crystal2wtb-soc and turbomole2wtb.
+def formfactor_options(extra, orbitals=True):
+    """The --formfactor (and --orbitals) options shared by siesta2wtb, wannier2wtb, paoflow2wtb, yaehmop2wtb, openmx2wtb, cp2k2wtb, abacus2wtb, pyscf2wtb, gaussian2wtb, aims2wtb, crystal2wtb, crystal2wtb-soc and turbomole2wtb.
     extra: [(prompt, flag, default)] specific to each script (blank answer = not passed)."""
+    orb = lambda: (" --orbitals" if orbitals and yes_no("Also write the orbitals, to plot excitons in real space "
+                                                         "(--orbitals; plot_exciton.py)?") else "")
     if not yes_no("Also write the BSE form factors (--formfactor)?"):
-        return ""
+        return orb()
     mesh = get_input("BSE k-point mesh NGX NGY NGZ (--mesh)", "12 12 1")
     ecut = get_input("Exchange G cutoff in eV (--ff-ecut)", "100")
     opts = f" --formfactor --mesh {mesh} --ff-ecut {ecut}"
@@ -101,8 +103,8 @@ def formfactor_options(extra):
     if yes_no("Write it even if larger than 1 GB, without asking (--yes)?"):
         opts += " --yes"
     if yes_no("Only the form factors, without rewriting the other files (--ff-only)?"):
-        opts += " --ff-only"
-    return opts
+        return opts + " --ff-only"
+    return opts + orb()
 
 def tb_format():
     """--format of the DFT= S converters: text (default) or the binary WTBTB001 file"""
@@ -293,7 +295,12 @@ def run_dftb():
     sc = get_input("Scissor operator (--sc)", "0.0")
     if sc and sc != "0.0":
         cmd += f" --sc {sc}"
-        
+
+    wfc = get_input("wfc.*.hsd of the Slater-Koster set, to also write the orbitals that plot excitons in real space "
+                    "(--wfc, --orbitals) [blank: no]", "")
+    if wfc:
+        cmd += f" --wfc {q(wfc)} --orbitals"
+
     cmd += tb_format()
         
     execute_cmd(cmd)
@@ -356,7 +363,7 @@ def run_wannier():
         cmd += f" --down {q(down)}"
     elif yes_no("Layer with one k point along z: correct the z of seedname_r.dat (--rmat-2d; needs seedname.mmn, .chk)?"):
         cmd += " --rmat-2d"
-    ff = formfactor_options([("Radius / sqrt(spread) of each function (--ff-radius)", "--ff-radius", "5.0")])
+    ff = formfactor_options([("Radius / sqrt(spread) of each function (--ff-radius)", "--ff-radius", "5.0")], orbitals=False)
     if ff:
         ff += menu_choice("Wannier functions from",
                           [("the plots, seedname_00001.xsf, ... (no spinors)", ""),
@@ -521,6 +528,8 @@ def run_gpaw():
     ef = get_input("Energy zero in eV (--efermi) [blank: the Fermi level of the run]", "")
     if ef:
         cmd += f" --efermi {ef}"
+    if yes_no("Also write the orbitals, to plot excitons in real space (--orbitals; plot_exciton.py)?"):
+        cmd += " --orbitals"
     cmd += tb_format()
     execute_cmd(cmd)
 
@@ -606,7 +615,8 @@ def run_lowdin():
     cmd = f"{PYTHON} {script_path} {q(tb)}"
     for prompt, flag in [("basis_set file (--basis) [blank: basis_set-<TYPE> next to the model]", "--basis"),
                          ("Position matrix *_r.dat of the basis (--rmatrix) [blank: only the centres]", "--rmatrix"),
-                         ("Form factors *_ff.bin of the basis (--formfactor) [blank: none]", "--formfactor")]:
+                         ("Form factors *_ff.bin of the basis (--formfactor) [blank: none]", "--formfactor"),
+                         ("Orbitals *_orb.npz of the basis, to plot excitons (--orbitals) [blank: none]", "--orbitals")]:
         val = get_input(prompt, "")
         if val:
             cmd += f" {flag} {q(val)}"

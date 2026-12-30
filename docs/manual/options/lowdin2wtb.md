@@ -11,3 +11,5 @@
 | `--smin-warn` | `SMIN_WARN` | warn when the smallest eigenvalue of S(k) is below this (long Loewdin tails) |
 | `--check-k` | `CHECK_K` | random k points off the mesh where the bands of the Loewdin model are compared with H c = E S c (0: no check) |
 | `--ff-only` | — | write only the form factor file (needs `--formfactor` FF_BIN): the other files in the output folder are not touched |
+| `--orbitals` | `ORB_NPZ` | orbitals of the basis in real space (the *_orb.npz of the interface's `--orbitals`): also write &lt;prefix&gt;-&lt;TYPE&gt;_orb.npz, the same with the Loewdin expansion, for plot_exciton.py `--orbitals` |
+| `--orbitals-only` | — | write only the file of `--orbitals`: the other files in the output folder are not touched |

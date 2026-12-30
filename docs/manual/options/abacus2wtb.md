@@ -15,3 +15,5 @@
 | `--format` | `text|binary` | layout of the tight-binding file: text (PARAMS_FORMAT= "text" in wtb.x) or binary WTBTB001, the same name with .bin (sparse, single precision; PARAMS_FORMAT= "binary"; the layout of siesta2wtb.py and wtb_tbfile.py) [text] |
 | `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |
 | `--ff-img-tol` | `FF_IMG_TOL` | `--formfactor`: relative tolerance on \|q\|^2 to treat periodic images of q as equivalent (they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file |
+| `--orbitals` | — | also write &lt;name&gt;-&lt;TYPE&gt;_orb.npz, the radial functions of the basis orbitals, to plot excitons in real space (plot_exciton.py real `--orbitals`) |
+| `--orbitals-only` | — | write only the file of `--orbitals`: the other files in the output folder are not touched |

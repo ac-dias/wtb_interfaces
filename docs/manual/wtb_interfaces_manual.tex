@@ -1209,7 +1209,7 @@ against the analytic form factors ($10^{-7}$); \code{-{}-ff-load} gives the same
 byte. On real data (BN monolayer, VASP, 8 functions, $18\times18$ k points): equal to the plots route to $5\times10^{-5}$;
 dipoles of the functions equal to \file{seedname\_r2d.dat} to 0.016 \AA; largest overlap left by the missing PAW part 0.058; in
 the BSE of \file{wtb.x} ($55\times55$) the two states of the degenerate first exciton are 0.02 meV apart, against 1.4 meV
-without form factors. \textbf{Still being validated:} spinors on real data (so far synthetic only). \code{-{}-rmat-2d}: synthetic layer with exact dipoles at four heights in the cell (error 0.003 \AA, against
+without form factors. Spinors on real data (MoS$_2$ and WS$_2$ monolayers, VASP with SOC, 22 functions, $16\times16$ k points): overlaps left 0.003 and 0.008, dipoles equal to \file{seedname\_r2d.dat} to 0.014 and 0.018 \AA. \code{-{}-rmat-2d}: synthetic layer with exact dipoles at four heights in the cell (error 0.003 \AA, against
 up to 0.8 \AA{} in the dipoles of Wannier90, or a whole cell in the centres); a real 2D material (VASP, layer at the middle
 of a 25 \AA{} cell): $z$ of Wannier90 reproduced to $7\times10^{-7}$ \AA, the 756 dipoles above 0.02 \AA{} all with the
 wrong sign, and in the BSE of \file{wtb.x} $xx$ and $yy$ unchanged while the $zz$ oscillator strength falls by a factor of 265.
@@ -1553,6 +1553,21 @@ position matrix are real-space quantities. A file written for a mesh also serves
 files of the output folder are not touched. The model is still read and converted, into a temporary folder that is
 deleted at the end; \code{-{}-rmatrix} is skipped. \file{lowdin2wtb.py} needs \code{-{}-formfactor FF\_BIN} (the form
 factors it transforms).
+
+\subsection{The orbitals in real space: \code{-{}-orbitals}}\label{sec:orbitals}
+
+To draw an exciton in real space, \file{utils/plot\_exciton.py real} of WanTiBEXOS needs the basis functions, which the
+model does not contain. Every converter except phonopy writes them, in the order and with the signs of its model:
+\file{<name>-<TYPE>\_orb.npz} with \code{-{}-orbitals} (the radial functions and $l$, $m$, spin of each orbital; it needs
+what \code{-{}-formfactor} needs); \file{lowdin2wtb.py -{}-orbitals BASIS\_orb.npz} adds the L\"owdin expansion $T(\bR)$ to
+the file of the original basis; \file{paoflow2wtb.py -{}-orbitals} and \file{wannier2wtb.py -{}-ff-save} write the
+functions on a grid, \file{<seed>\_wf.bin} (it can take GB). \code{-{}-orbitals-only} writes just this file. It does not
+depend on the k mesh of the BSE. Then: \file{plot\_exciton.py real out/exciton.bin -{}-orbitals siesta-NP\_orb.npz
+-{}-hole 0 0 10.6}.
+
+The converters check the radial functions against their own orbitals at random points and stop above $10^{-3}$. For GPAW
+the functions are the smooth ones, without the PAW part inside the spheres; for Wannier90 and PAOFLOW they are the pseudo
+functions. The layout of the file is in the web page \emph{Output files}.
 
 \subsection{Periodic images of $\mathbf q$: \code{-{}-ff-img-tol}}\label{sec:ff-img-tol}
 

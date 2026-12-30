@@ -391,7 +391,7 @@ _FF_ONLY = []
 
 
 def ff_only_dir(dest):
-    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin and *_orb.npz to dest and discards
     the rest, so the other files already in dest are not touched"""
     import os
     import tempfile
@@ -399,7 +399,7 @@ def ff_only_dir(dest):
     os.makedirs(dest, exist_ok=True)
     tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
     _FF_ONLY.append((tmp, dest, os.getcwd()))
-    print("--ff-only: the other files are written to a temporary folder and discarded")
+    print("--ff-only/--orbitals-only: the other files are written to a temporary folder and discarded")
     return tmp.name
 
 
@@ -408,9 +408,9 @@ def ff_only_finish():
     for tmp, dest, cwd in _FF_ONLY:
         os.chdir(cwd)
         for f in os.listdir(tmp.name):
-            if f.endswith("_ff.bin"):
+            if f.endswith(("_ff.bin", "_orb.npz")):
                 os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
-                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+                print("only {} was written".format(os.path.join(dest, f)))
         tmp.cleanup()
     del _FF_ONLY[:]
 
@@ -443,10 +443,17 @@ def main():
     ap.add_argument("--ff-img-tol", type=float, default=1.0e-3,
         help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
              "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
+    ap.add_argument("--orbitals", action="store_true", help=c2w.ORB_HELP)
+    ap.add_argument("--orbitals-only", action="store_true", help=c2w.ORB_ONLY_HELP)
     a = ap.parse_args()
     if not a.ff_img_tol >= 0.0:
         ap.error("--ff-img-tol must be >= 0")
     c2w.TOL_IMG = a.ff_img_tol
+    if a.orbitals_only:
+        if a.ff_only:
+            ap.error("choose --ff-only or --orbitals-only")
+        a.orbitals, a.formfactor, a.rmatrix, a.format = True, False, False, "binary"
+        a.outdir = ff_only_dir(a.outdir)
     if a.ff_only:
         a.formfactor, a.rmatrix, a.format = True, False, "binary"
         a.outdir = ff_only_dir(a.outdir)
@@ -517,6 +524,9 @@ def main():
                 f.write(f"{b}   {sp}   {p[0]:.8f}   {p[1]:.8f}   {p[2]:.8f}   {l}   {mm}   {spin}   "
                         f"{c2w.ORBITAL_NAME.get((l, mm), f'l{l}m{mm}')}\n")
     print(f"written: {tb} (PARAMS_FILE, DFT= S; {_layout}), {out / 'basis_set-SOC'}")
+    if a.orbitals:
+        c2w.write_orbitals(out / f"{a.name}-SOC_orb.npz", lat, "SOC", out / "basis_set-SOC",
+                           c2w.atom_functions(cell, [ia for ia, _, _ in crow], perm, scale))
     if a.rmatrix:
         X, Sa = c2w.position_matrix(cell, list(cells), perm, scale)
         dd, dt = c2w.r_checks(X, Sa, np.array([atoms[ia][1] for ia, _, _ in crow]), lat)

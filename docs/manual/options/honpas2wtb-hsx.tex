@@ -16,4 +16,6 @@
 \texttt{-{}-fit} & \texttt{FIT} & -{}-rmatrix/-{}-formfactor: the nao2gto\_fit.yml of the run [next to the HSX file] \\
 \texttt{-{}-ff-only} & --- & write only the form factor file (implies -{}-formfactor, needs -{}-mesh): the other files in the output folder are not touched \\
 \texttt{-{}-ff-img-tol} & \texttt{FF\_IMG\_TOL} & -{}-formfactor: relative tolerance on \textbar{}q\textbar{}\textasciicircum{}2 to treat periodic images of q as equivalent (they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file \\
+\texttt{-{}-orbitals} & --- & also write \textless{}name\textgreater{}-\textless{}TYPE\textgreater{}\_orb.npz, the radial functions of the basis orbitals, to plot excitons in real space (plot\_exciton.py real -{}-orbitals) \\
+\texttt{-{}-orbitals-only} & --- & write only the file of -{}-orbitals: the other files in the output folder are not touched \\
 \end{optiontable}

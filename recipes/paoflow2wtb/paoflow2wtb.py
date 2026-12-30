@@ -668,9 +668,35 @@ def formfactor_setup(pf, a):
     R = lattice_vectors(lat, tau, rad, periodic=[n > 1 for n in nk])
     Qd, Qe = direct_q(lat, a.mesh), exchange_g(lat, a.ff_ecut)
     name = a.seedname + "_ff.bin"
-    confirm_size(name, len(recs), len(R), len(Qd) + len(Qe), a.yes, len(Qd), len(Qe),
+    if a.formfactor:
+        confirm_size(name, len(recs), len(R), len(Qd) + len(Qe), a.yes, len(Qd), len(Qe),
                      hint=", or raise --ff-tail")
     return {"name": name, "lat": lat, "tau": tau, "rad": rad, "R": R, "Qd": Qd, "Qe": Qe}
+
+
+def save_orbitals(path, lat, tau, M, nk, centres, ns, spatial):
+    """<seedname>_wf.bin for plot_exciton.py --orbitals, in the layout of wannier2wtb.py --ff-save (save_functions; the
+    32 bytes of its digest are zero here): the orbitals of tb-<TYPE> (spinors: all spin up, then all spin down) on the
+    supercell of the k mesh. spatial: the same function for both spins"""
+    where = {m: (c, j) for c in centres for j, m in enumerate(c["orbs"])}
+    n, half = len(tau), len(tau) // 2
+    zero = np.zeros(tuple(np.asarray(M) * nk), "<c8")
+    with open(path, "wb") as f:
+        f.write(b"WTBWF001")
+        np.array([n, ns, *nk, *M], "<i4").tofile(f)
+        f.write(bytes(32))
+        for x in (lat, tau, np.ones(n)):
+            np.asarray(x, "<f8").tofile(f)
+        for m in range(n):
+            c, j = where[m % half if spatial else m]
+            for s_ in range(ns):
+                if spatial:
+                    w = c["full"][0][j] if s_ == m // half else zero
+                else:
+                    w = c["full"][s_][j]
+                w.astype("<c8", copy=False).tofile(f)
+        size = f.tell()
+    print("written: {} (plot_exciton.py --orbitals; {:.2f} GB)".format(path, size / 1e9), flush=True)
 
 
 def formfactors(pf, a, ff, model=None):
@@ -765,6 +791,10 @@ def formfactors(pf, a, ff, model=None):
     # the integrals need only the orbitals: the coefficients and the work array
     # (2 GB for the box-state bases) are freed before them
     del chi, spheres, C
+    if a.orbitals:
+        save_orbitals(a.seedname + "_wf.bin", lat, tau, grid.M, nk, centres, 2 if soc else 1, spatial)
+        if not a.formfactor:
+            return "--orbitals: no form factors"
     # the radii of the orbitals themselves, and with them the lattice vectors, the boxes and the size of the file
     for c in centres:
         frad[c["orbs"]] = loewdin_radii(c["full"], grid, nk, c["tau"], a.ff_tail)
@@ -1145,7 +1175,7 @@ _FF_ONLY = []
 
 
 def ff_only_dir(dest):
-    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin and *_wf.bin to dest and discards
     the rest, so the other files already in dest are not touched"""
     import os
     import tempfile
@@ -1153,7 +1183,7 @@ def ff_only_dir(dest):
     os.makedirs(dest, exist_ok=True)
     tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
     _FF_ONLY.append((tmp, dest, os.getcwd()))
-    print("--ff-only: the other files are written to a temporary folder and discarded")
+    print("--ff-only/--orbitals-only: the other files are written to a temporary folder and discarded")
     return tmp.name
 
 
@@ -1162,9 +1192,9 @@ def ff_only_finish():
     for tmp, dest, cwd in _FF_ONLY:
         os.chdir(cwd)
         for f in os.listdir(tmp.name):
-            if f.endswith("_ff.bin"):
+            if f.endswith(("_ff.bin", "_wf.bin")):
                 os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
-                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+                print("only {} was written".format(os.path.join(dest, f)))
         tmp.cleanup()
     del _FF_ONLY[:]
 
@@ -1218,10 +1248,19 @@ def main():
     ap.add_argument("--ff-img-tol", type=float, default=1.0e-3,
         help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
              "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
+    ap.add_argument("--orbitals", action="store_true",
+                    help="also write <seedname>_wf.bin, the orbitals of the model on the grid of the pw.x cutoff over the "
+                         "supercell of the k mesh, to plot excitons in real space (plot_exciton.py real --orbitals)")
+    ap.add_argument("--orbitals-only", action="store_true",
+                    help="write only the file of --orbitals: the other files in the output folder are not touched")
     a = ap.parse_args()
     if not a.ff_img_tol >= 0.0:
         ap.error("--ff-img-tol must be >= 0")
     globals()["TOL_IMG"] = a.ff_img_tol
+    if a.orbitals_only:
+        if a.ff_only:
+            ap.error("choose --ff-only or --orbitals-only")
+        a.orbitals, a.formfactor = True, False
     if a.ff_only:
         a.formfactor = True
     if a.formfactor and a.mesh is None:
@@ -1229,7 +1268,7 @@ def main():
 
     from mpi4py import MPI
     comm = MPI.COMM_WORLD
-    if a.ff_only:                       # run inside a temporary folder next to <seedname>_ff.bin
+    if a.ff_only or a.orbitals_only:    # run inside a temporary folder next to <seedname>_ff.bin
         a.savedir = os.path.abspath(a.savedir)
         a.basispath = None if a.basispath is None else os.path.abspath(a.basispath)
         seeddir, a.seedname = os.path.split(os.path.abspath(a.seedname))
@@ -1240,7 +1279,8 @@ def main():
         pf = PAOFLOW.PAOFLOW(savedir=a.savedir, outputdir="paoflow2wtb.out", npool=a.npool,
                              smearing=None, verbose=False)
         ff = None
-        if a.formfactor:
+        if a.formfactor or a.orbitals:
+            a.mesh = a.mesh or [1, 1, 1]          # --orbitals alone needs no Q
             ok = 0
             if comm.Get_rank() == 0:
                 ff = formfactor_setup(pf, a)

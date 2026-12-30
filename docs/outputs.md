@@ -10,9 +10,32 @@ All interfaces write the same kinds of files; only the prefix changes (`<name>` 
 | `basis_set-<TYPE>` | `BASIS_SET` | the basis of the model (mandatory in every calculation) |
 | `<name>-<TYPE>_r.dat` | `BSE_CENTER_FILE` | position matrix |
 | `<name>-<TYPE>_ff.bin` | `BSE_FF_FILE` | form factors |
+| `<name>-<TYPE>_orb.npz`, `<seed>_wf.bin` | none (`plot_exciton.py real --orbitals`) | orbitals in real space, see [below](#sec-orbitals) |
 
 
 Names that differ: `fhi_tb.ham` (FHI-aims, `--wtb`), `crystal_tb.ham` (`crystal2wtb.py`, `-o`), `dftb.ham`, `dftb_r.dat`, `dftb_ff.bin` (DFTB+), `tb-<type>.*` and `system-info-<type>.txt` (SIESTA), `<seed>_r.dat`, `<seed>_ff.bin`, `<seed>-info.txt` and `tb-NP.dat` (PAOFLOW), `seedname-<TYPE>.dat` and `seedname_ff.bin` (Wannier90), `tb_phonon.dat`, `basis_phonon.dat`, `kpoints_phonon.dat`, `bands_phonopy_ref.dat` (phonopy).
+
+## The orbitals in real space: `--orbitals` { #sec-orbitals }
+
+To draw an exciton in real space, `utils/plot_exciton.py real` of WanTiBEXOS needs the basis functions, which the model does not contain. Every converter writes them with `--orbitals`, in the order and with the signs of its model:
+
+```bash
+python3 siesta2wtb-hsx.py RUN.HSX --orbitals                      # + siesta-NP_orb.npz
+python3 plot_exciton.py real out/exciton.bin --orbitals siesta-NP_orb.npz --hole 0 0 10.6
+```
+
+`--orbitals-only` writes just this file and leaves the others as they are. The file does not depend on the k mesh of the BSE.
+
+| interface | file | content |
+|:---|:---|:---|
+| SIESTA, HONPAS, OpenMX, ABACUS, FHI-aims, CP2K, CRYSTAL, Gaussian, PySCF, GPAW, Turbomole, DFTB+, YAeHMOP | `<name>-<TYPE>_orb.npz` | radial functions and $l$, $m$, spin of each orbital (about 1 MB). It needs what `--formfactor` needs (`*.ion.xml`, `--d12`, `--wfc`, ...) |
+| `lowdin2wtb.py --orbitals BASIS_orb.npz` | `<prefix>-<TYPE>_orb.npz` | the same file of the original basis plus the Loewdin expansion $T(\mathbf R)$ |
+| `paoflow2wtb.py` | `<seed>_wf.bin` | the orbitals on the grid of the pw.x cutoff over the supercell of the k mesh (can take GB) |
+| `wannier2wtb.py --ff-save` | `<seed>_wf.bin` | the Wannier functions on the grid of the `UNK` files, spinors included |
+
+The converters check the radial functions against their own orbitals at random points and stop above $10^{-3}$. For GPAW the functions are the smooth ones, without the PAW part inside the spheres; for Wannier90 and PAOFLOW they are the pseudo functions. Phonopy has no orbitals.
+
+**Layout of `_orb.npz`** (`numpy.load`): `format` = 1; `lat` (3,3), rows in Å; `kind` NP, SP or SOC; for each orbital `tau` (Å), `l`, `m`, `spin` (0 up, 1 down) and `table`; the radial functions $R(r)$ of table $t$ are `r[start[t]:start[t+1]]` (Å) and `f[...]` (Å$^{-3/2}$), to be joined by a cubic spline and zero beyond the last point. The orbital is $R(r)\,Y_{lm}$ with the real harmonics of `basis_set` ($p_x\propto+x$). From `lowdin2wtb.py`, also `T_R` (cells) and `T`: $\phi'_{j\mathbf k}=\sum_i T_{ij}(\mathbf k)\,\phi_{i\mathbf k}$, $T(\mathbf k)=\sum_{\mathbf R}e^{i\mathbf k\cdot\mathbf R}T(\mathbf R)$.
 
 ## The model, `DFT= S`, text layout
 

@@ -286,7 +286,7 @@ orbitals, so the position matrix and the form factors use the fits of the run's 
   (the interface warns otherwise). Step by step: the Wannier90 page of the documentation.
 - **Form factors:** from the plotted (real) Wannier functions, or, with `--ff-unk`, from the `UNK` files and `seedname.chk`
   (VASP, pw2wannier90), spinors too. `--ff-save` keeps the functions in `seedname_wf.bin`, and `--ff-load` computes the
-  form factors of any other BSE mesh from it, without the `UNK` files. Validated on BN (VASP); spinors on synthetic data only.
+  form factors of any other BSE mesh from it, without the `UNK` files. Validated on BN (VASP) and, for spinors, on MoS2 and WS2 (VASP with SOC).
 - **Limitations:** `use_ws_distance` corrections are not applied; the `UNK` files of VASP lack the PAW augmentation.
 
 ### phonopy — `phonopy2wtb.py`
@@ -381,6 +381,18 @@ The form factors are the only output that depends on the BSE k mesh. Every conve
 replaces the old one of the same name); H(R), S(R), `basis_set-*` and the position matrix are not touched. The model
 is still read and converted, into a temporary folder that is deleted at the end. `lowdin2wtb.py` needs
 `--formfactor FF_BIN` with it.
+
+### Orbitals in real space: `--orbitals`
+
+`plot_exciton.py real` of WanTiBEXOS needs the basis functions to draw an exciton. Every converter except phonopy writes
+them: `<name>-<TYPE>_orb.npz` with `--orbitals` (`--orbitals-only`: just this file), `lowdin2wtb.py --orbitals
+BASIS_orb.npz` for a Loewdin model, `<seed>_wf.bin` with `paoflow2wtb.py --orbitals` and `wannier2wtb.py --ff-save`. Then:
+
+```bash
+python3 plot_exciton.py real out/exciton.bin --orbitals siesta-NP_orb.npz --hole 0 0 10.6
+```
+
+Layout of the file: [`docs/outputs.md`](docs/outputs.md).
 
 ### Periodic images of q: `--ff-img-tol`
 

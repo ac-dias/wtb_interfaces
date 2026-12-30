@@ -21,3 +21,5 @@
 | `--no-tr-sym` | — | spin-orbit runs: keep PAOFLOW's H(R) as it is, without imposing time reversal (by default H -&gt; (H + T H T^-1)/2 for a non-magnetic run: PAOFLOW's projected model breaks the Kramers degeneracy by some meV) |
 | `--ff-only` | — | write only the form factor file (implies `--formfactor`, needs `--mesh`): the other files in the output folder are not touched |
 | `--ff-img-tol` | `FF_IMG_TOL` | `--formfactor`: relative tolerance on \|q\|^2 to treat periodic images of q as equivalent (they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file |
+| `--orbitals` | — | also write &lt;seedname&gt;_wf.bin, the orbitals of the model on the grid of the pw.x cutoff over the supercell of the k mesh, to plot excitons in real space (plot_exciton.py real `--orbitals`) |
+| `--orbitals-only` | — | write only the file of `--orbitals`: the other files in the output folder are not touched |

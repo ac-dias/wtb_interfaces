@@ -389,7 +389,7 @@ _FF_ONLY = []
 
 
 def ff_only_dir(dest):
-    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin and *_orb.npz to dest and discards
     the rest, so the other files already in dest are not touched"""
     import os
     import tempfile
@@ -397,7 +397,7 @@ def ff_only_dir(dest):
     os.makedirs(dest, exist_ok=True)
     tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
     _FF_ONLY.append((tmp, dest, os.getcwd()))
-    print("--ff-only: the other files are written to a temporary folder and discarded")
+    print("--ff-only/--orbitals-only: the other files are written to a temporary folder and discarded")
     return tmp.name
 
 
@@ -406,9 +406,9 @@ def ff_only_finish():
     for tmp, dest, cwd in _FF_ONLY:
         os.chdir(cwd)
         for f in os.listdir(tmp.name):
-            if f.endswith("_ff.bin"):
+            if f.endswith(("_ff.bin", "_orb.npz")):
                 os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
-                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+                print("only {} was written".format(os.path.join(dest, f)))
         tmp.cleanup()
     del _FF_ONLY[:]
 
@@ -444,7 +444,16 @@ def main():
     ap.add_argument("--ff-only", action="store_true",
         help="write only the form factor file (needs --formfactor FF_BIN): the other "
              "files in the output folder are not touched")
+    ap.add_argument("--orbitals", metavar="ORB_NPZ",
+                    help="orbitals of the basis in real space (the *_orb.npz of the interface's --orbitals): also write "
+                         "<prefix>-<TYPE>_orb.npz, the same with the Loewdin expansion, for plot_exciton.py --orbitals")
+    ap.add_argument("--orbitals-only", action="store_true",
+                    help="write only the file of --orbitals: the other files in the output folder are not touched")
     args = ap.parse_args()
+    if args.orbitals_only:
+        if args.ff_only or not args.orbitals:
+            ap.error("--orbitals-only needs --orbitals ORB_NPZ, without --ff-only")
+        args.formfactor, args.check_k = None, 0
     if args.ff_only:
         if not args.formfactor:
             ap.error("--ff-only needs --formfactor FF_BIN")
@@ -488,11 +497,17 @@ def main():
         if XR.shape[1] != n:
             raise SystemExit("{}: {} orbitals for a model of {}".format(args.rmatrix, XR.shape[1], n))
 
+    if args.orbitals:
+        with np.load(args.orbitals) as z:
+            orb = {k: z[k] for k in z.files}
+        if "T" in orb or len(orb["tau"]) != n or np.abs(orb["tau"] - tau).max() > 1e-3 or str(orb["kind"]) != kind:
+            raise SystemExit("{}: not the orbitals of the basis of {}".format(args.orbitals, args.tb))
+
     outdir = os.path.abspath(args.outdir)
     if os.path.abspath(os.path.dirname(bpath)) == outdir:
         raise SystemExit("--outdir is the folder of the input basis_set: choose another one")
     os.makedirs(outdir, exist_ok=True)
-    if args.ff_only:
+    if args.ff_only or args.orbitals_only:
         outdir = ff_only_dir(outdir)
     stem = "{}-{}".format(args.prefix, kind)
     src = os.path.basename(args.tb)
@@ -553,6 +568,7 @@ def main():
         out_main, kind, ", spin alternating" if kind == "SOC" else "", kind))
 
     # --- position matrix
+    centres = tau
     out_r = os.path.join(outdir, stem + "_r.dat")
     if args.rmatrix:
         Xk = to_k(RX, XR, kc)                                       # (Nk, n, n, 3)
@@ -571,7 +587,7 @@ def main():
             if j is not None:
                 herm = max(herm, np.abs(XWR[i] - XWR[j].conj().transpose(1, 0, 2)).max())
         i0 = idx[(0, 0, 0)]
-        cen = np.real(np.einsum("iic->ic", XWR[i0]))
+        cen = centres = np.real(np.einsum("iic->ic", XWR[i0]))
         print("  position matrix: max |X'_ij(R) - X'_ji(-R)*| = {:.2e} A (connection term; zero for an exact "
               "Loewdin basis), centres - atoms: max {:.3e} A".format(herm, np.abs(cen - tau).max()))
         write_rdat(out_r, sc.R, XWR[:, perm][:, :, perm],
@@ -583,6 +599,13 @@ def main():
         write_rdat(out_r, np.zeros((1, 3), int), Xc[:, perm][:, :, perm],
                    "lowdin2wtb.py: centres only (atomic positions of {})".format(os.path.basename(bpath)))
         print("wrote {} (only the centres, the atomic positions; give --rmatrix for the exact matrix)".format(out_r))
+
+    # --- orbitals in real space
+    if args.orbitals:
+        out_o = os.path.join(outdir, stem + "_orb.npz")
+        np.savez(out_o, **orb, T_R=sc.R, T=TR[:, :, perm].astype(np.complex64), centres=centres[perm],
+                            atoms=tau[perm])
+        print("wrote {} (plot_exciton.py --orbitals)".format(out_o))
 
     # --- form factors
     if ff is not None:

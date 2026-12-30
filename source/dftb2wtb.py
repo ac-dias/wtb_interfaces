@@ -845,13 +845,14 @@ def write_wantibexos(h_real, s_real, lattice, tp, scisor, ef, norb, fmt="text"):
     print(f"[OK] Output written successfully to {outfile_name}.")
     return
 
-def write_extras(args, geo, S0, norb_at, lattice, nspin):
+def write_extras(args, geo, S0, norb_at, lattice, kind):
     """--rmatrix (mulliken or wfc) and --formfactor"""
-    if not (args.rmatrix or args.formfactor):
+    if not (args.rmatrix or args.formfactor or args.orbitals):
         return
+    nspin = 1 if kind == "NP" else 2
     atoms = read_gen(geo)
     sites = None
-    if args.wfc is not None and (args.rmatrix == "wfc" or args.formfactor):
+    if args.wfc is not None and (args.rmatrix == "wfc" or args.formfactor or args.orbitals):
         wfc, source = read_basis(args.wfc)
         sites = []
         for (sp, _), n in zip(atoms, norb_at):
@@ -861,6 +862,9 @@ def write_extras(args, geo, S0, norb_at, lattice, nspin):
             if len(wfc[sp]) < nsh:
                 raise SystemExit(f"{args.wfc}: {sp} has {len(wfc[sp])} shells, the run uses {nsh}")
             sites.append(WfcAtom(wfc[sp][:nsh]))
+    if args.orbitals:
+        write_orbitals("dftb_orb.npz", lattice, kind, "basis_set-" + kind,
+                       [(p, s.rc, s.values, len(s.orbs)) for (_, p), s in zip(atoms, sites)])
     if args.rmatrix == "mulliken":
         X = position_matrix_mulliken(atoms, norb_at, S0)
         write_rmatrix("dftb_r.dat", X, nspin, "Mulliken approximation (tau_i + tau_j + R)/2 S_ij(R)")
@@ -881,12 +885,119 @@ def write_extras(args, geo, S0, norb_at, lattice, nspin):
         print("[INFO] Created dftb_ff.bin (BSE_FF_FILE; bipolar quadrature); max |F(R;0) - S(DFTB+)| = {:.1e}".format(dS))
 
 
+# >>> wtb_orbitals
+# ------------------------------------------------------------------ orbitals in real space (--orbitals)
+# File <name>-<TYPE>_orb.npz, read by utils/plot_exciton.py --orbitals; layout in wtb_orbitals.py (this block is
+# copied verbatim from it).
+ORB_HELP = ("also write <name>-<TYPE>_orb.npz, the radial functions of the basis orbitals, to plot excitons in real "
+            "space (plot_exciton.py real --orbitals)")
+ORB_ONLY_HELP = ("write only the file of --orbitals: the other files in the output folder are not touched")
+
+
+def ylm_basis(l, m, u):
+    """real harmonic with the sign of its name (px ~ +x), m = -l..l, at the unit vectors u (n, 3)"""
+    from math import factorial, pi, sqrt
+    from scipy.special import lpmv
+    a = abs(m)
+    y = sqrt((2 * l + 1) / (4 * pi) * factorial(l - a) / factorial(l + a)) * (-1) ** a * lpmv(a, l, np.clip(u[:, 2], -1, 1))
+    if m:
+        ph = a * np.arctan2(u[:, 1], u[:, 0])
+        y = sqrt(2.0) * y * (np.cos(ph) if m > 0 else np.sin(ph))
+    return y
+
+
+def radial_tables(rc, values, lms, tol=1e-5):
+    """(r, f (norb, nr)) of the orbitals of one atom from values(v) -> (norb, npoints), v relative to the atom (A): each
+    one along the direction where its harmonic is largest, on r = rc x^2 refined until the spline gives the values
+    between the points; then compared with values() at random points, which also tests l, m, the order and the signs"""
+    from scipy.interpolate import CubicSpline
+    rng = np.random.default_rng(1)
+    dirs = rng.normal(size=(400, 3))
+    dirs /= np.linalg.norm(dirs, axis=1)[:, None]
+    best = {}
+    for lm in set(lms):
+        y = ylm_basis(*lm, dirs)
+        i = int(np.argmax(np.abs(y)))
+        best[lm] = (dirs[i], y[i])
+
+    def radial(r):
+        out = np.empty((len(lms), len(r)))
+        for lm, (u, y) in best.items():
+            idx = [i for i, x in enumerate(lms) if x == lm]
+            out[idx] = np.real(np.asarray(values(r[:, None] * u))[idx]) / y
+        return out
+
+    n = 200
+    while True:
+        r = 1e-5 + (rc * (1 - 1e-12) - 1e-5) * np.linspace(0, 1, n + 1) ** 2
+        f = radial(r)
+        mid = 0.5 * (r[1:] + r[:-1])
+        scale = np.abs(f).max(axis=1)
+        if np.any(scale == 0) or not np.isfinite(f).all():
+            raise SystemExit("--orbitals: an orbital is zero or not finite along its own harmonic (wrong l, m?)")
+        spline = CubicSpline(r, f, axis=1)
+        if np.all(np.abs(spline(mid) - radial(mid)).max(axis=1) < tol * scale) or n >= 6400:
+            break
+        n *= 2
+    v = rng.normal(size=(600, 3))
+    v *= ((1e-4 + (rc - 1e-4) * rng.random(600) ** 2) / np.linalg.norm(v, axis=1))[:, None]
+    d = np.linalg.norm(v, axis=1)
+    y = np.array([ylm_basis(l, m, v / d[:, None]) for l, m in lms])
+    dev = float((np.abs(spline(d) * y - values(v)).max(axis=1) / scale).max())
+    return r, f, dev
+
+
+def write_orbitals(path, lat, kind, basis_set, *channels):
+    """channels: one list of atoms (the same for both spins) or two, up and down; atoms: [(centre, rc, values, number of
+    orbitals)] in the order of basis_set, the file just written, which gives l and m; lengths in A. Stops when the file
+    does not reproduce values()"""
+    try:
+        rows = [x.split() for x in open(basis_set) if x.strip() and not x.lstrip().startswith("#")]
+        lms = [(int(x[5]), int(x[6])) for x in rows]
+    except (OSError, ValueError, TypeError) as e:
+        raise SystemExit("--orbitals needs the l, m of every orbital in basis_set: %s" % e)
+    nspin = 1 if kind == "NP" else 2
+    channels = [list(c) for c in channels] * (nspin if len(channels) == 1 else 1)
+    if sum(a[3] for c in channels for a in c) != len(lms):
+        raise SystemExit("--orbitals: the basis functions are not those of %s" % basis_set)
+    tau, lm, spin, table, rs, fs, known, done, worst = [], [], [], [], [], [], {}, {}, 0.0
+    for s, atoms in enumerate(channels):
+        for centre, rc, values, n in atoms:
+            own = tuple(lms[len(lm):len(lm) + n])
+            key = (id(getattr(values, "__self__", values)), own)                 # atoms of one species: once
+            if key not in done:
+                done[key] = radial_tables(rc, values, own)
+            r, f, dev = done[key]
+            worst = max(worst, dev)
+            for (l, m), fi in zip(own, f):
+                tag = (len(r), rc, tuple(np.round(fi[:: max(1, len(r) // 50)] / np.abs(fi).max(), 6)), round(float(np.abs(fi).max()), 6))
+                if tag not in known:
+                    known[tag] = len(rs)
+                    rs.append(r)
+                    fs.append(fi)
+                tau.append(centre)
+                lm.append((l, m))
+                spin.append(s)
+                table.append(known[tag])
+    if worst > 1e-3:
+        raise SystemExit("--orbitals: the radial functions do not reproduce the orbitals (deviation %.1e): the l, m of "
+                         "the basis do not match them, or they are not of the form R(r) Y_lm" % worst)
+    lm = np.array(lm)
+    # not compressed: read by lowdin2wtb.F90 too
+    np.savez(path, format=1, lat=np.asarray(lat, float), kind=kind, tau=np.array(tau, float), l=lm[:, 0], m=lm[:, 1],
+             spin=np.array(spin), table=np.array(table), start=np.cumsum([0] + [len(r) for r in rs]),
+             r=np.concatenate(rs), f=np.concatenate(fs))
+    print("written: %s (plot_exciton.py --orbitals; %d orbitals, %d radial functions; deviation %.1e)"
+          % (path, len(tau), len(rs), worst))
+# <<< wtb_orbitals
+
+
 # --ff-only: the converter writes everything into a temporary folder and only the form factors are kept
 _FF_ONLY = []
 
 
 def ff_only_dir(dest):
-    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin to dest and discards
+    """a temporary folder inside dest for all the outputs; ff_only_finish() moves the *_ff.bin and *_orb.npz to dest and discards
     the rest, so the other files already in dest are not touched"""
     import os
     import tempfile
@@ -894,7 +1005,7 @@ def ff_only_dir(dest):
     os.makedirs(dest, exist_ok=True)
     tmp = tempfile.TemporaryDirectory(prefix=".ff-only-", dir=dest)
     _FF_ONLY.append((tmp, dest, os.getcwd()))
-    print("--ff-only: the other files are written to a temporary folder and discarded")
+    print("--ff-only/--orbitals-only: the other files are written to a temporary folder and discarded")
     return tmp.name
 
 
@@ -903,9 +1014,9 @@ def ff_only_finish():
     for tmp, dest, cwd in _FF_ONLY:
         os.chdir(cwd)
         for f in os.listdir(tmp.name):
-            if f.endswith("_ff.bin"):
+            if f.endswith(("_ff.bin", "_orb.npz")):
                 os.replace(os.path.join(tmp.name, f), os.path.join(dest, f))
-                print("--ff-only: only {} was written".format(os.path.join(dest, f)))
+                print("only {} was written".format(os.path.join(dest, f)))
         tmp.cleanup()
     del _FF_ONLY[:]
 
@@ -980,17 +1091,27 @@ def main():
     parser.add_argument("--ff-img-tol", type=float, default=1.0e-3,
         help="--formfactor: relative tolerance on |q|^2 to treat periodic images of q as equivalent "
              "(they are all written) [1e-3]; raise it if wtb.x reports a q missing from the file")
+    parser.add_argument("--orbitals", action="store_true", help=ORB_HELP)
+    parser.add_argument("--orbitals-only", action="store_true", help=ORB_ONLY_HELP)
     args = parser.parse_args()
     if not args.ff_img_tol >= 0.0:
         parser.error("--ff-img-tol must be >= 0")
     globals()["TOL_IMG"] = args.ff_img_tol
+    if args.orbitals_only:
+        if args.ff_only:
+            parser.error("choose --ff-only or --orbitals-only")
+        args.orbitals, args.formfactor, args.rmatrix, args.format = True, False, None, "binary"
+        for key in ("ham_s1", "ham_s2", "overlap", "lat", "geo", "wfc", "soc"):
+            if getattr(args, key):
+                setattr(args, key, os.path.abspath(getattr(args, key)))
+        os.chdir(ff_only_dir("."))
     if args.ff_only:
         args.formfactor, args.rmatrix, args.format = True, None, "binary"
         for key in ("ham_s1", "ham_s2", "overlap", "lat", "geo", "wfc", "soc"):
             if getattr(args, key):
                 setattr(args, key, os.path.abspath(getattr(args, key)))
         os.chdir(ff_only_dir("."))
-    if (args.rmatrix == "wfc" or args.formfactor) and args.wfc is None:
+    if (args.rmatrix == "wfc" or args.formfactor or args.orbitals) and args.wfc is None:
         parser.error("{} needs the basis functions of the Slater-Koster set, which the .skf files do not contain: "
                      "--wfc with either the folder of radial functions that sktwocnt used to make the .skf files "
                      "(skprogs grid format, <species>/<species>_<n><l>.dat) or {}. Without them, --rmatrix mulliken "
@@ -1037,7 +1158,7 @@ def main():
     print("\n[INFO] Overlap matrix in real space...")
     real_S = full_cells(sb, norb_at, lattice, shift)
     S0 = real_S                                    # scalar S(R), for --rmatrix and --formfactor
-    if (args.rmatrix or args.formfactor) and (geo is None or not os.path.exists(geo)):
+    if (args.rmatrix or args.formfactor or args.orbitals) and (geo is None or not os.path.exists(geo)):
         raise SystemExit("--rmatrix/--formfactor need the geometry (--geo geo_end.gen): the positions of the atoms")
     if stp == 'np':
         tp = 'NP'
@@ -1060,7 +1181,7 @@ def main():
         write_wantibexos(real_H, real_S, lattice, tp, sc, ef, norb, args.format)
         bname, why = write_basis_set(geo, args.ham_s1, tp)
         print("[INFO] {} ({})".format("Created " + bname if bname else "basis_set not written", why))
-        write_extras(args, geo, S0, norb_at, lattice, 1 if tp == "NP" else 2)
+        write_extras(args, geo, S0, norb_at, lattice, tp)
 
         print("\n[DONE] All tasks completed.\n")
         print_footer()
@@ -1082,7 +1203,7 @@ def main():
         write_wantibexos(real_H, real_S, lattice, tp, sc, ef, norb, args.format)
         bname, why = write_basis_set(geo, args.ham_s1, tp)
         print("[INFO] {} ({})".format("Created " + bname if bname else "basis_set not written", why))
-        write_extras(args, geo, S0, norb_at, lattice, 1 if tp == "NP" else 2)
+        write_extras(args, geo, S0, norb_at, lattice, tp)
 
         print("\n[DONE] All tasks completed.\n")
         print_footer()
