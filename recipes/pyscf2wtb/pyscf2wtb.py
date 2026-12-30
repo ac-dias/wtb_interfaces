@@ -879,6 +879,7 @@ def from_chkfile(chk, xc, df):
     from pyscf.pbc import dft, scf
     from pyscf.pbc.scf.chkfile import load_scf
     cell, rec = load_scf(chk)
+    cell._ecpbas = np.reshape(cell._ecpbas, (-1, 8))         # PySCF loads the empty table of a cell without ECP as shape (0,)
     kpts = np.asarray(rec["kpts"])
     mo = rec["mo_coeff"]
     if isinstance(mo, list) and len(mo) == 2 and np.ndim(mo[0]) == 3:
